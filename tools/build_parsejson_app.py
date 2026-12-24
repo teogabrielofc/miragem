@@ -36,17 +36,38 @@ def toolchain():
     return base, env
 
 
+def compile_srpatch_musl():
+    out = os.path.join(BIN, "srpatch")
+    src = os.path.join(SRC, "srpatch_soft.c")
+    zig = os.environ.get("ZIG") or shutil.which("zig")
+    if zig:
+        cmd = [zig, "cc", "-target", "arm-linux-musleabi", "-O2", "-static", "-no-pie", "-o", out, src]
+        print("[cc] srpatch (musl zig)")
+        subprocess.run(cmd, check=True)
+        return
+    musl_cc = os.environ.get("MUSL_CC") or os.environ.get("ARM_MUSL_CC")
+    if musl_cc:
+        cmd = [musl_cc, "-O2", "-static", "-no-pie", "-o", out, src]
+        print("[cc] srpatch (musl)")
+        subprocess.run(cmd, check=True)
+        return
+    if os.path.isfile(out) and b"musl" in open(out, "rb").read():
+        print("[cc] srpatch: zig/MUSL_CC ausente; preservando musl pre-compilado (%d B)" % os.path.getsize(out))
+        return
+    raise SystemExit("srpatch exige musl (zig cc -target arm-linux-musleabi ... ou MUSL_CC); build glibc falha no classic 3940X2")
+
+
 def compile_bins():
     os.makedirs(BIN, exist_ok=True)
     base, env = toolchain()
     static = [("rootagent_clean", "rootagent_clean.c"),
               ("sroot_tool", "sroot_tool.c"),
-              ("srpatch", "srpatch_soft.c"),
               ("u501sh", "u501sh.c")]
     for out, src in static:
         cmd = base + ["-static", "-no-pie", "-o", os.path.join(BIN, out), os.path.join(SRC, src)]
         print("[cc]", os.path.basename(out))
         subprocess.run(cmd, env=env, check=True)
+    compile_srpatch_musl()
     cmd = base + ["-no-pie", "-o", os.path.join(BIN, "gx_bind_soft"), os.path.join(SRC, "gx_bind_local.c")]
     print("[cc] gx_bind_soft")
     subprocess.run(cmd, env=env, check=True)

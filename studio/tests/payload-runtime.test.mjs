@@ -224,6 +224,12 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.equal(gxb.includes('access("/proc/CMA_threshold"'), false, 'nao decide stamp por access ao proc');
   const selfmd5 = fs.readFileSync(path.join(STUDIO_DIR, '..', 'exploit', 'parsejson', 'self_md5.h'), 'utf8');
   assert.ok(selfmd5.includes('self_md5_exe') && selfmd5.includes('smd5_final'));
+  const compat = fs.readFileSync(path.join(STUDIO_DIR, '..', 'exploit', 'parsejson', 'sched_attr_compat.h'), 'utf8');
+  assert.ok(compat.includes('struct sched_attr') && compat.includes('SYS_sched_setattr'), 'compat musl para sched_attr/syscalls');
+  assert.ok(srp.includes('#ifndef __GLIBC__') && srp.includes('#include "sched_attr_compat.h"'), 'srpatch usa sched_attr_compat fora da glibc');
+  const buildPy = fs.readFileSync(path.join(STUDIO_DIR, '..', 'tools', 'build_parsejson_app.py'), 'utf8');
+  assert.ok(buildPy.includes('compile_srpatch_musl') && buildPy.includes('arm-linux-musleabi'), 'build compila srpatch musl via zig/MUSL_CC');
+  assert.equal(buildPy.includes('("srpatch", "srpatch_soft.c")'), false, 'build nao recompila srpatch com glibc');
   for (const src of [gxb, srp]) {
     assert.ok(src.includes('while (!S->g_stamped) { }'), 'classic espera o stamp em spin puro (timeout ~3s do futex)');
     assert.ok(src.includes('while (!S->g_stamped && spins++ < 200000) usleep(50);'), 'caminho CMA/v2 preserva espera original');
@@ -234,8 +240,6 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
     assert.ok(src.includes('"version"') && src.includes('"--version"'));
     assert.ok(src.includes('syscall(__NR_clock_gettime, CLOCK_MONOTONIC, &kts)'), 'classic usa timespec 32-bit compativel com futex do kernel 4.9');
     assert.ok(src.includes('clock_gettime(CLOCK_MONOTONIC,&ts); ts.tv_sec += 3;'), 'caminho CMA/v2 preserva timeout original');
-    assert.ok(src.includes('raw_sched_setattr(ktid, &kattr)') && src.includes('kattr.sched_nice = 19'), 'classic pre-monta sched_attr e usa svc cru depois do stamp');
-    assert.ok(src.includes('aligned(16)'), 'sa alinhado');
     assert.ok(src.includes('pin_role_best') && src.includes('pin_checked'), 'pin com fallback/log de erro');
   }
   assert.ok(srp.includes('pin_checked(0, "main")') && gxb.includes('pin_checked(0, "main")'));
@@ -261,8 +265,9 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
     for (const name of ['gx_bind_soft', 'srpatch']) {
       const onDisk = fs.readFileSync(path.join(STUDIO_DIR, '..', 'apps', 'miragem-roku', 'bin', name));
       assert.equal(md5fn(z['bin/' + name]), md5fn(onDisk), 'ZIP embutido sincronizado com bin/' + name);
-      assert.ok(Buffer.from(z['bin/' + name]).includes(Buffer.from('2026-12-24-classic-spin+rawsvc1')), 'binario novo com rev no ZIP: ' + name);
+      assert.ok(Buffer.from(z['bin/' + name]).includes(Buffer.from('2026-12-24-classic-spin+diag1')), 'binario novo com rev no ZIP: ' + name);
     }
+    assert.ok(Buffer.from(z['bin/srpatch']).includes(Buffer.from('musl')), 'srpatch musl no ZIP');
   }
   assert.ok(z['bin/kernels.json'] && z['data/targets/h536x-15.0.4.5537.env'] && z['data/targets/h536x-15.3.4.2402.env'] && z['data/targets/3940x2-16.0.4.853.env'] && z['data/targets/3940x2-16.0.4.853.json']);
   assert.ok(dec.decode(z['bin/kernels.json']).includes('"model_ids"'));
