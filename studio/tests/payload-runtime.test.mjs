@@ -234,6 +234,8 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
     assert.ok(src.includes('"version"') && src.includes('"--version"'));
     assert.ok(src.includes('syscall(__NR_clock_gettime, CLOCK_MONOTONIC, &kts)'), 'classic usa timespec 32-bit compativel com futex do kernel 4.9');
     assert.ok(src.includes('clock_gettime(CLOCK_MONOTONIC,&ts); ts.tv_sec += 3;'), 'caminho CMA/v2 preserva timeout original');
+    assert.ok(src.includes('raw_sched_setattr(ktid, &kattr)') && src.includes('kattr.sched_nice = 19'), 'classic pre-monta sched_attr e usa svc cru depois do stamp');
+    assert.ok(src.includes('aligned(16)'), 'sa alinhado');
     assert.ok(src.includes('pin_role_best') && src.includes('pin_checked'), 'pin com fallback/log de erro');
   }
   assert.ok(srp.includes('pin_checked(0, "main")') && gxb.includes('pin_checked(0, "main")'));
@@ -259,7 +261,7 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
     for (const name of ['gx_bind_soft', 'srpatch']) {
       const onDisk = fs.readFileSync(path.join(STUDIO_DIR, '..', 'apps', 'miragem-roku', 'bin', name));
       assert.equal(md5fn(z['bin/' + name]), md5fn(onDisk), 'ZIP embutido sincronizado com bin/' + name);
-      assert.ok(Buffer.from(z['bin/' + name]).includes(Buffer.from('2026-12-24-classic-spin+diag1')), 'binario novo com rev no ZIP: ' + name);
+      assert.ok(Buffer.from(z['bin/' + name]).includes(Buffer.from('2026-12-24-classic-spin+rawsvc1')), 'binario novo com rev no ZIP: ' + name);
     }
   }
   assert.ok(z['bin/kernels.json'] && z['data/targets/h536x-15.0.4.5537.env'] && z['data/targets/h536x-15.3.4.2402.env'] && z['data/targets/3940x2-16.0.4.853.env'] && z['data/targets/3940x2-16.0.4.853.json']);
