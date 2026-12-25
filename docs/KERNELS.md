@@ -407,9 +407,9 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   (`dance_mode=helper`, `stamp_mode=classic`): `read 0xc0a0c2b8` (stamp 16 B)
   e `real_cred/cred=init_cred` → `uid=0`; a escrita `task->fs=init_fs` foi
   validada pelo exit status do helper. **Um GhostLock dance por processo**:
-  neste kernel o segundo dance no mesmo processo trava (o helper executa o
-  caminho absoluto de si mesmo após trocar `task->fs`, com cada escrita
-  serializada e status checado). `dance_mode=helper` é obrigatório neste
+  neste kernel o segundo dance no mesmo processo trava (o caminho absoluto do
+  próprio binário é resolvido antes de trocar `task->fs`; cada escrita roda
+  em um helper novo, serializado e com status checado). `dance_mode=helper` é obrigatório neste
   alvo (`lock_optional: false`); no modo inline o alvo fica inutilizável.
   `nsproxy`, escape de chroot, superroot (`grsec_lock` + 12 flags) e
   persistência **não validados** (helper[4] nsproxy falhou com st=32512);
