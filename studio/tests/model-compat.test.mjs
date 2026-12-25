@@ -178,6 +178,11 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
   assert.ok(brs.includes('di.GetModel()'));
   assert.ok(brs.includes('di.GetModelDetails()'));
   assert.ok(brs.includes('di.GetModelDisplayName()'));
+  // GetModelDetails() devolve roString no OS 15.3.4 (3930BR): fieldStr precisa aceitar
+  assert.ok(brs.includes('if type(v) = "String" or type(v) = "roString" then return v'));
+  assert.ok(brs.includes('dn = fieldStrCi(det, "modelnumber")'));
+  // cache-bust ?_= quebra ECP /query/device-info (404): nao aplicar em :8060
+  assert.ok(brs.includes('if UCase(method) = "GET" and Instr(1, url, ":8060/") = 0 then url = addCacheBust(url)'));
   assert.ok(brs.includes('res.hw = res.model'));
   assert.ok(brs.includes('devinfo raw model='));
   assert.ok(brs.includes('hw='));

@@ -924,7 +924,9 @@ end function
 
 sub queueReq(url as String, method as String, body as String, tag as String, extra)
     if url = invalid or url = "" then return
-    if UCase(method) = "GET" then url = addCacheBust(url)
+    ' ECP (/query/*) responde 404 quando recebe query string ?_=cachebust;
+    ' nao adicionar cache-bust em chamadas ao proprio ECP (8060).
+    if UCase(method) = "GET" and Instr(1, url, ":8060/") = 0 then url = addCacheBust(url)
     op = "http"
     filePath = ""
     contentType = ""
@@ -3627,7 +3629,8 @@ function fieldStr(o as Object, k as String) as String
     if not o.DoesExist(k) then return ""
     v = o[k]
     if v = invalid then return ""
-    if type(v) = "String" then return v
+    ' roDeviceInfo.GetModelDetails() devolve valores roString no OS 15.3.4
+    if type(v) = "String" or type(v) = "roString" then return v
     if type(v) = "Integer" then return Str(v).Trim()
     if type(v) = "LongInteger" then return Str(v).Trim()
     return ""
@@ -4284,7 +4287,7 @@ function dynGrowBytes(st as Object, domain as LongInteger, addr as LongInteger, 
         out.FromHexString(hx)
         return out
     end if
-    pageEnd = (Int(addr / 4096) + 1) * 4096
+    pageEnd = (addr - (addr mod 4096)) + 4096
     pageRemain = pageEnd - addr
     limit = maxLen
     if pageRemain < limit then limit = pageRemain
@@ -4392,7 +4395,7 @@ sub dynProbeClassLayout(st as Object, domain as LongInteger, found as LongIntege
         dynNote(st, "layout roString=0x" + dynPtrHex(found) + " header incompleto (" + Str(cnt).Trim() + "B)")
         return
     end if
-    page4k = Int(page / 4096) * 4096
+    page4k = page - (page mod 4096)
     offF = found and &hfff
     ' palavra anterior ao registro (teste de ponteiro previous), so na mesma pagina 4K
     prevS = "page_edge"
@@ -4427,8 +4430,10 @@ sub dynProbeClassLayout(st as Object, domain as LongInteger, found as LongIntege
     ' nome em +8 (little-endian): confirma roString; big-endian so le se cair na mesma pagina 4K conhecida
     namep = dynU32(h.GetSignedLong(2))
     nameS = ""
-    region = page and &hfff00000
-    if namep > 4096 and namep >= region and namep < region + 1048576 then
+    ' libBrightScript pode cruzar o limite de 1 MB (ex.: 3930BR 15.3.4:
+    ' classe em 0x43908b00 e nome em 0x438f1b5c); usar janela de 16 MB.
+    region = page and &hff000000
+    if namep > 4096 and namep >= region and namep < region + 16777216 then
         rn = dynFakeRead(st, domain, namep)
         if st["dynReadInvalid"] = true or st["dynReadUnavailable"] = true then return
         if rn <> invalid and rn.Count() > 0 then nameS = dynAsciiPreview(rn, 24)
@@ -4470,7 +4475,7 @@ function dynFindClassByName(st as Object, domain as LongInteger, page as LongInt
     emptyNames = 0
     maxHeaderLen = 0
     wantLen = Int(Len(wantHex) / 2)
-    region = page and &hfff00000
+    region = page and &hff000000
     while cls > 4096 and seen < 64
         dup = false
         for each oldCls in visited
@@ -4507,7 +4512,7 @@ function dynFindClassByName(st as Object, domain as LongInteger, page as LongInt
             exitWhy = "name_ptr_invalid"
             exit while
         end if
-        if namep < region or namep >= region + 1048576 then
+        if namep < region or namep >= region + 16777216 then
             exitWhy = "name_out_of_region"
             exit while
         end if
@@ -4533,7 +4538,7 @@ function dynFindClassByName(st as Object, domain as LongInteger, page as LongInt
             exitWhy = "next_invalid"
             exit while
         end if
-        if nxt < region or nxt >= region + 1048576 then
+        if nxt < region or nxt >= region + 16777216 then
             exitWhy = "next_out_of_region"
             exit while
         end if
@@ -4551,7 +4556,7 @@ function dynFindClassByName(st as Object, domain as LongInteger, page as LongInt
     return 0
 end function
 function dynFindLibBaseByReader(st as Object, domain as LongInteger, ptr as LongInteger) as LongInteger
-    page = Int(ptr / 4096) * 4096
+    page = ptr - (ptr mod 4096)
     checked = 0
     okReads = 0
     shortReads = 0
@@ -4789,7 +4794,9 @@ function dynLookupGnuSymbol(v as Object, W as LongInteger, info as Object, d as 
     return 0
 end function
 function dynFindLibBaseByFake(v as Object, W as LongInteger, startAddr as LongInteger) as LongInteger
-    page = Int(startAddr / 4096) * 4096
+    ' enderecos de libc podem passar de 0x7fffffff (LongInteger): nao usar
+    ' Int(...) * 4096, que estoura 32-bit e vira pagina negativa.
+    page = startAddr - (startAddr mod 4096)
     for i = 0 to 4096
         if page < W then exit for
         val = dynFaU32(v, W, page)
@@ -4848,7 +4855,7 @@ function dynPrepareParseJson() as Boolean
     scanNameEmpty = 0
     scanNameBad = 0
     scanNameOut = 0
-    region = page and &hfff00000
+    region = page and &hff000000
     wantRO = "726F537472696E67"
     wantLen = Int(Len(wantRO) / 2)
     for low = 0 to 252 step 4
@@ -4858,7 +4865,7 @@ function dynPrepareParseJson() as Boolean
         if cnt >= 12 then
             scanReadOk = scanReadOk + 1
             np = dynU32(b.GetSignedLong(2))
-            if np > 4096 and np >= region and np < region + 1048576 then
+            if np > 4096 and np >= region and np < region + 16777216 then
                 nb = dynFakeRead(st, domain, np)
                 ncnt = nb.Count()
                 if ncnt > 0 then

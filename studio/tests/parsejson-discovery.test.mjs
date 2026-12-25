@@ -97,12 +97,12 @@ test('descoberta ParseJSON (issue #3): diagnostico de alinhamento/leitura curta,
   assert.ok(brs.includes('function dynReadHeaderBytes('));
   assert.ok(brs.includes('sub dynProbeClassLayout('));
   const grow = fnBody(brs, 'dynGrowBytes', 'dynReadBytesAt');
-  assert.ok(grow.includes('pageEnd = (Int(addr / 4096) + 1) * 4096'));
+  assert.ok(grow.includes('pageEnd = (addr - (addr mod 4096)) + 4096'));
   assert.ok(grow.includes('if raw >= maxLen then'));
   assert.ok(grow.includes('if pageRemain < limit then limit = pageRemain'));
   assert.ok(grow.includes('if limit <= 0 then return empty'));
-  assert.ok(grow.includes('c = dynFakeRead(st, domain, addr + pos)'));
-  assert.ok(grow.includes('if addr + pos >= pageEnd then exit while'));
+  assert.ok(grow.includes('c = dynFakeRead(st, domain, addr + cur)'));
+  assert.ok(grow.includes('if addr + cur >= pageEnd then exit while'));
   assert.ok(grow.includes('if m <= 0 then'));
   assert.ok(grow.includes('hx = hx + "00"'));
   assert.ok(grow.includes('st["dynReadInvalid"] = true or st["dynReadUnavailable"] = true'));
@@ -116,8 +116,8 @@ test('descoberta ParseJSON (issue #3): diagnostico de alinhamento/leitura curta,
   assert.ok(hdr.includes('dynNote(st, "hdr rec 0x"'));
   assert.ok(walk.includes('b = dynReadHeaderBytes(st, domain, cls)'));
   assert.ok(walk.includes('exitWhy = "reader_invalid"'));
-  assert.ok(walk.includes('namep < region or namep >= region + 1048576'));
-  assert.ok(walk.includes('nxt < region or nxt >= region + 1048576'));
+  assert.ok(walk.includes('namep < region or namep >= region + 16777216'));
+  assert.ok(walk.includes('nxt < region or nxt >= region + 16777216'));
   assert.ok(walk.includes('hdrRaw12: hdrRaw12'));
   assert.ok(walk.includes('hdrRec: hdrRec'));
   assert.ok(walk.includes('hdrPage: hdrPageEdge'));
@@ -133,9 +133,15 @@ test('descoberta ParseJSON (issue #3): diagnostico de alinhamento/leitura curta,
   const idxNameOk = walk.indexOf('if nb.ToHexString() = wantHex then');
   const idxNextChk = walk.indexOf('if nxt = cls then');
   assert.ok(idxNameOk > 0 && idxNextChk > idxNameOk, 'nome valido deve retornar antes de rejeitar next=0');
-  // Varredura limita nome a regiao de 1 MB e conta fora; probe passivo e chamado.
-  assert.ok(prep.includes('region = page and &hfff00000'));
-  assert.ok(prep.includes('np > 4096 and np >= region and np < region + 1048576'));
+  // Varredura limita nome a regiao de 16 MB (libBrightScript pode cruzar 1 MB,
+  // ex.: 3930BR 15.3.4 classe 0x43908b00/name 0x438f1b5c) e conta fora.
+  assert.ok(prep.includes('region = page and &hff000000'));
+  assert.ok(prep.includes('np > 4096 and np >= region and np < region + 16777216'));
+  const findlibfake = fnBody(brs, 'dynFindLibBaseByFake', 'dynPrepareParseJson');
+  assert.ok(findlibfake.includes('page = startAddr - (startAddr mod 4096)'));
+  assert.equal(findlibfake.includes('Int(startAddr / 4096) * 4096'), false, 'endereco libc >0x7fffffff nao pode estourar 32-bit');
+  const findlibreader = fnBody(brs, 'dynFindLibBaseByReader', 'dynFullFakeGroom');
+  assert.ok(findlibreader.includes('page = ptr - (ptr mod 4096)'));
   assert.ok(prep.includes('scanNameOut = scanNameOut + 1'));
   assert.ok(prep.includes('name fora='));
   assert.ok(prep.includes('dynProbeClassLayout(st, domain, found, page)'));
@@ -153,7 +159,7 @@ test('descoberta ParseJSON (issue #3): diagnostico de alinhamento/leitura curta,
   assert.ok(probe.includes('found + 1'));
   assert.ok(probe.includes('found + 4'));
   assert.ok(probe.includes('raw0=') && probe.includes('+1=') && probe.includes('+4='));
-  assert.ok(probe.includes('page4k = Int(page / 4096) * 4096'));
+  assert.ok(probe.includes('page4k = page - (page mod 4096)'));
   assert.ok(probe.includes('if beVal >= page4k and beVal < page4k + 4096 then'));
   assert.ok(probe.includes('be_fora_4k(leitura ignorada)'));
   assert.ok(probe.includes('layout roString=0x'));
