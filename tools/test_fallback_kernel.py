@@ -420,6 +420,10 @@ int main(int argc, char **argv){
         run("v2_ver1.env", v2.replace("ghostlock_version=2", "ghostlock_version=1"), False)
         run("v2_no_ghostbuf.env", "\n".join(l for l in v2.splitlines() if not l.startswith("ghost_buf=")) + "\n", False)
         run("legacy_id_v2build.env", leg.replace("build_suffix=04E05537A", "build_suffix=34E02402A").replace("build=G1G.04E05537A", "build=DDG.34E02402A"), False)
+        # metadados-only legacy (sem offsets): preservacao de has_dance_mode/dance_mode em tcfg_load_file
+        meta_leg = "format=1\nid=h536x-15.0.4.5537\nkernel=4.9.118\nbuild=G1G.04E05537A\n"
+        run("legacy_meta_helper.env", meta_leg + "dance_mode=helper\n", False)
+        run("legacy_meta_inline.env", meta_leg + "dance_mode=inline\n", True, 1, 0, 1, 0)
 
 
 def main():

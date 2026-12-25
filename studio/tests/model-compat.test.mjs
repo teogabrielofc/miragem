@@ -279,7 +279,10 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
 test('dance_mode: serializacao/validacao presentes no BrightScript e no build tool Python', () => {
   const brs = read('apps/miragem-roku/components/MiragemScene.brs');
   assert.ok(brs.includes('dance_mode=helper'), 'targetEnvText serializa dance_mode=helper');
-  assert.ok(brs.includes('"dance_mode"'), 'isV2GhostlockTarget/targetEnvText leem dance_mode');
+  assert.ok(brs.includes('"dance_mode"'), 'isV2GhostlockTarget/targetEnvText/isLegacyH536xTarget leem dance_mode');
+  // legacy v1 falha fechado: isLegacyH536xTarget rejeita helper/unknown; targetEnvText idem (defesa em profundidade)
+  assert.ok(brs.includes('if dm <> "" and dm <> "inline" then return false'), 'isLegacyH536xTarget rejeita dance_mode helper/unknown no legacy v1');
+  assert.ok(brs.includes('if dm <> "" and dm <> "inline" then return ""'), 'targetEnvText (ramo legacy) rejeita dance_mode helper/unknown');
   const py = read('tools/build_parsejson_app.py');
   assert.ok(py.includes('dance_mode'), 'build_parsejson_app.py trata dance_mode');
   assert.ok(py.includes('"helper"'), 'build_parsejson_app.py valida valores de dance_mode');

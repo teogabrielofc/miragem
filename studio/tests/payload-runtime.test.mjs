@@ -128,6 +128,8 @@ test('payload: dance_mode helper serializado/parseado e validado; inline/ausente
   assert.equal(validateDerivedTarget({ ...newTarget(), dance_mode: 'foo' }).ok, false);
   assert.equal(validateDerivedTarget({ ...legacyTarget(), dance_mode: 'helper' }).ok, false);
   assert.equal(validateDerivedTarget({ ...legacyTarget(), dance_mode: 'inline' }).ok, true, 'legacy+inline continua valido');
+  const v1Helper = { ...newTarget(), ghostlock_version: 1, dance_mode: 'helper' };
+  assert.equal(validateDerivedTarget(v1Helper).ok, false, 'helper em v1 nao-legacy rejeitado');
   // ZIP gerado de um alvo helper inclui dance_mode=helper em bin/target.env;
   // bin/target.env do ZIP base (alvo default) nao tem linha dance_mode
   const out = buildPatchedAppZip({ baseZipBytes: BASE_ZIP, target: helper, kernelsDoc: KERNELS, autoApplyRoot: true, date: '2026-12-21' });

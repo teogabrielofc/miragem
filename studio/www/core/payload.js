@@ -162,7 +162,7 @@ export function targetEnvFromTarget(target) {
   ];
   if (glv === 2) lines.push(`stamp_mode=${String(target.stamp_mode || 'v2').trim().toLowerCase()}`);
   const danceMode = String(target.dance_mode ?? '').trim().toLowerCase();
-  if (danceMode === 'helper') lines.push('dance_mode=helper');
+  if (glv === 2 && danceMode === 'helper') lines.push('dance_mode=helper');
   lines.push(
     `model=${envClean(target.model)}`,
     `model_ids=${targetModelIdList(target).map(envClean).join(',')}`,
