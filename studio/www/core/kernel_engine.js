@@ -95,6 +95,8 @@ export async function initKernelEngine({ wasmBinary = null, wasmUrl = null, fetc
 }
 
 // ---------------- kallsyms embutido (Linux 4.9 ARM, base-relative) ----------------
+export function kallsymsRelBaseOk(v) { return v >= 0x80000000 && v < 0xf0000000; }
+export function credLiteralOk(v) { return v >= 0x80000000 && v < 0xf1000000; }
 export function extractKallsyms(rawInput, log = () => {}) {
   const raw = asBytes(rawInput);
   const N = raw.length;
@@ -214,7 +216,7 @@ export function extractKallsyms(rawInput, log = () => {}) {
   for (let cand = nsOff - 16; cand < nsOff; cand += 4) {
     if (cand < 0) continue;
     const v = u32(cand);
-    if (v >= 0x80000000 && v < 0x90000000) { rb = v; rbOff = cand; break; }
+    if (kallsymsRelBaseOk(v)) { rb = v; rbOff = cand; break; }
   }
   if (rb === null) throw new Error('kallsyms_relative_base nao encontrado');
   const arrAlign = Math.ceil((num * 4) / 16) * 16;
@@ -717,7 +719,7 @@ export class KernelAnalyzer {
         const cands = new Map();
         for (const ins of this.disasm('prepare_kernel_cred', 0x220)) {
           const l = this.lit(ins);
-          if (l && l >= 0x80000000 && l < 0x81000000 && this._looksLikeCred(l)) cands.set(l, ins.address);
+          if (l && credLiteralOk(l) && this._looksLikeCred(l)) cands.set(l, ins.address);
         }
         if (cands.size !== 1) throw new Error(`candidatos init_cred=[${Array.from(cands.keys()).map(hex0).join(', ')}]`);
         const [ic, src] = cands.entries().next().value;
@@ -735,7 +737,7 @@ export class KernelAnalyzer {
         const ins = insns[idx];
         if (ins.mnemonic.startsWith('ldr')) {
           const lit = this.lit(ins);
-          if (lit && lit >= 0x80000000 && lit < 0x81000000) {
+          if (lit && credLiteralOk(lit)) {
             const dest = ins.operands[0] && ins.operands[0].type === 1 ? this.regName(ins.operands[0].reg) : null;
             for (let j = idx + 1; j < Math.min(idx + 16, insns.length); j++) {
               const in2 = insns[j];
@@ -759,7 +761,7 @@ export class KernelAnalyzer {
         const ins = insns[k];
         if (ins.mnemonic.startsWith('ldr')) {
           const lit = this.lit(ins);
-          if (lit && lit >= 0x80000000 && lit < 0x81000000) {
+          if (lit && credLiteralOk(lit)) {
             const dest = ins.operands[0] && ins.operands[0].type === 1 ? this.regName(ins.operands[0].reg) : null;
             for (let j = k + 1; j < Math.min(k + 10, insns.length); j++) {
               const in2 = insns[j];
