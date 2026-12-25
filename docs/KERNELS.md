@@ -320,8 +320,11 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   --no-prim` OK (1->0) e `step grsec_lock --no-prim --allow-lock` OK em boot
   limpo (1->0), com uma falha não determinística observada em outro boot
   (janela de timing do GhostLock clássico) que passou na repetição em boot
-  limpo. O caminho CMA/v2 da H536X não foi retestado em TV com o `srpatch`
-  musl nesta rodada; legacy `bin/legacy_h536x` permanece inalterado
+  limpo. O caminho CMA/v2 da H536X 15.3.4.2402 foi validado em TV real com o
+  `srpatch` musl (`step chroot_findtask --no-prim`, 1->0, `rc=0`, `classic=0`,
+  `cpus=4`) e `gx_bind_soft` (`read 0x8081d2e0` -> `a=1a344000 b=1a351000`,
+  `rc=0`), preservando root/superroot, config Privacy/autostart e rootpersist
+  (`attempts=0`), sem reboot; legacy `bin/legacy_h536x` permanece inalterado
   (`gx 99f5bbc5...`, `srpatch 68fb42c4...`). Em reteste, conferir `md5sum` de
   todos os caminhos executáveis (`pkg:/bin/srpatch`, `/tmp/appx/srpatch`,
   `/tmp/miragem/srpatch`, `/nvram/miragem/srpatch`) e o `bin_md5` no log.
