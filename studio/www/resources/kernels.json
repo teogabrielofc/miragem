@@ -459,6 +459,111 @@
         "note": "Flags derivadas do bloco grsec 0xc0765514 (sem entradas tpe/tpe_gid/tpe_restrict_all; grsec_lock em flag=0x50). Superroot validado na TV em 2026-12-25: step grsec_lock --no-prim --allow-lock (srpatch musl com danca isolada em filho) 1->0, sroot_tool 12 flags por sysctl (bad=0), efeitos reais mount(tmpfs), mount(proc), klogctl/dmesg, chmod, mknod, unix bind/connect e shmget/shmat; manager restore/apply/lock validado (lock_optional=true)."
       },
       "note": "Roku Express 3930BR (3930X/3930BR), Roku OS 16.0.4.853 build AEH.04E00853A, kernel 4.9.185-grsec ARMv7 sem KASLR (imagem base 0xc0208000, _stext=0xc02081c0). Offsets/superroot derivados de /proc/kallsyms + vmlinux AEH (FIT/FDT AImage secao 0x18, payload 3.424.000 B, vmlinux 5.862.128 B sha256 4a206471a4cc43f599897ab4b1f73211747b52bb2ca79f1a6eaffea9a70ed0da) por tools/fallback_kernel.py. Sem /proc/CMA_threshold/write_CMA_threshold_proc: stamp_mode=classic com stamp_shift=0 (em ___sys_sendmsg o buffer address coincide com rt_waiter.tree_entry; copia 12 B parent=target-4/right=value/left=0 preservando pi_tree_entry; sem stamp_iov); ghost_buf=0xc0771cd0 e placeholder alinhado (init_cred-8, nao escrito). Validado na TV em 2026-12-25: read (srpatch musl com CFG/FEATS via mmap e danca isolada por filho), root/chroot-escape (gx_bind_soft staged + root_probe/after_root), superroot (lock 1->0 + 12 flags + efeitos reais), manager 8090/SSH 22/bindsh 2222, exceto persistencia descrita no CHANGELOG; gravacao de 1 via srpatch w nao e segura (teste malformado causou reboot) e restore agora repoe chroot_deny_sysctl antes do lock."
+    },
+    {
+      "id": "4850x-16.0.4.853",
+      "ghostlock_version": 2,
+      "stamp_mode": "classic",
+      "dance_mode": "helper",
+      "model": "Roku Ultra 4850X (G6H)",
+      "model_ids": [
+        "4850X",
+        "ULTRA"
+      ],
+      "model_numbers": [],
+      "model_names": [],
+      "hw_models": [],
+      "os": "16.0.4.853",
+      "build": "G6H.04E00853A",
+      "build_suffix": "04E00853A",
+      "kernel": "4.9.185-grsec",
+      "arch": "armv7",
+      "kimage": "no KASLR (base 0xc0208000; _stext=0xc0300000)",
+      "verified": [
+        "read",
+        "root"
+      ],
+      "offsets": {
+        "_stext": "0xc0300000",
+        "init_cred": "0xc0a17fbc",
+        "tcp_wmem_data": "0xc0a48610",
+        "__per_cpu_offset": "0xc0a0c2b8",
+        "runqueues": "0xc0931400",
+        "rq_curr": "0x4a8",
+        "rq_idle": "0x4ac",
+        "task_fs": "0x3d0",
+        "task_nsproxy": "0x3d8",
+        "task_real_cred": "0x450",
+        "task_cred": "0x484",
+        "fs_root": "0x14",
+        "mnt_namespace_root": "0x10",
+        "rb_erase": "0xc04770b4",
+        "current_chrooted": "0xc03c6c92",
+        "page_offset": "0xc0000000",
+        "task_size": "0xbf000fff",
+        "thread_size": "0x2000",
+        "ghost_buf": "0xc0a17b70",
+        "init_task": "0xc0a12700",
+        "init_fs": "0xc0a1df14",
+        "init_nsproxy": "0xc0a17f1c",
+        "panic_on_oops": "0xc0a4f76c"
+      },
+      "superroot": {
+        "method": "ghostlock-u32-write",
+        "grsec_block": "0xc0a0c4dc",
+        "grsec_lock": "0xc0a0c538",
+        "apply": [
+          "chroot_caps",
+          "chroot_deny_mount",
+          "chroot_deny_sysctl",
+          "chroot_deny_chmod",
+          "chroot_deny_chroot",
+          "chroot_deny_mknod",
+          "chroot_deny_unix",
+          "chroot_deny_shmat",
+          "chroot_enforce_chdir",
+          "chroot_restrict_nice",
+          "chroot_deny_bad_rename",
+          "chroot_findtask"
+        ],
+        "flags": {
+          "linking_restrictions": "0x4",
+          "deter_bruteforce": "0x8",
+          "fifo_restrictions": "0x10",
+          "rwxmap_logging": "0x0",
+          "chroot_deny_shmat": "0x28",
+          "chroot_deny_unix": "0x1c",
+          "chroot_deny_mount": "0x20",
+          "chroot_deny_fchdir": "0x24",
+          "chroot_deny_chroot": "0x2c",
+          "chroot_deny_pivot": "0x30",
+          "chroot_enforce_chdir": "0x34",
+          "chroot_deny_chmod": "0x38",
+          "chroot_deny_mknod": "0x3c",
+          "chroot_restrict_nice": "0x40",
+          "chroot_caps": "0x44",
+          "chroot_deny_bad_rename": "0x48",
+          "chroot_deny_sysctl": "0x4c",
+          "tpe": "0x50",
+          "tpe_gid": "0x54",
+          "tpe_restrict_all": "0x58",
+          "dmesg": "0xc",
+          "chroot_findtask": "0x18",
+          "resource_logging": "0x14",
+          "grsec_lock": "0x5c",
+          "romount_protect": "0x94"
+        },
+        "left_enabled": [
+          "chroot_deny_fchdir",
+          "chroot_deny_pivot",
+          "tpe",
+          "tpe_restrict_all",
+          "grsec_lock"
+        ],
+        "verified": [],
+        "lock_optional": false,
+        "note": "Offsets/flags derivados estaticamente pelo tools/fallback_kernel.py do kernel G6H.04E00853A e conferidos contra os simbolos do kallsyms do dispositivo. Escopo de validacao honesto: apenas read (stamp classico) e root (uid=0 via real_cred/cred=init_cred) foram validados no dispositivo, e a escrita task->fs=init_fs foi validada pelo exit status do helper (dance_mode=helper, um GhostLock dance por processo; no inline o kernel trava com o segundo dance). Escape de chroot, superroot (grsec_lock e as 12 flags ghroot), nsproxy e persistencia NAO foram validados: helper[4] nsproxy falhou com st=32512 (exit 127) e nao deve ser reivindicado. superroot.verified vazio e lock_optional=false; nao afirmar superroot/persistencia ate um run aprovado no dispositivo."
+      }
     }
   ]
 }

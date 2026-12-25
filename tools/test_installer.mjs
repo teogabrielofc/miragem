@@ -93,8 +93,8 @@ function chooseLang(p, l) {
   const gate = $(p, '#kgate');
   check('gate aberto', gate.classList.contains('on'));
   const opts = p.document.querySelectorAll('#kgate-list .topt');
-  check('lista tem 4 alvos', opts.length === 4, 'n=' + opts.length);
-  check('lista tem h536x 15.0.4/15.3.4, 3940x2 16.0.4 e 3930br 16.0.4', [...opts].some((o) => o.getAttribute('data-target') === 'h536x-15.0.4.5537') && [...opts].some((o) => o.getAttribute('data-target') === 'h536x-15.3.4.2402') && [...opts].some((o) => o.getAttribute('data-target') === '3940x2-16.0.4.853') && [...opts].some((o) => o.getAttribute('data-target') === '3930br-16.0.4.853'));
+  check('lista tem 5 alvos', opts.length === 5, 'n=' + opts.length);
+  check('lista tem h536x 15.0.4/15.3.4, 3940x2, 3930br e 4850x 16.0.4', ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853', '3930br-16.0.4.853', '4850x-16.0.4.853'].every((id) => [...opts].some((o) => o.getAttribute('data-target') === id)));
   check('default/latest 15.3.4 já vem pré-selecionado', /h536x-15\.3\.4\.2402/.test($(p, '#kgate-note').textContent), $(p, '#kgate-note').textContent);
   check('botão usar habilitado', $(p, '#kgate-use').disabled === false);
   const legOpt = [...opts].find((o) => o.getAttribute('data-target') === 'h536x-15.0.4.5537');
@@ -122,7 +122,7 @@ function chooseLang(p, l) {
   await sleep(150);
   check('gate aberto', $(p, '#kgate').classList.contains('on'));
   check('título de não confirmado', /confirmado/i.test($(p, '#kgate-title').textContent), $(p, '#kgate-title').textContent);
-  check('lista visível', p.document.querySelectorAll('#kgate-list .topt').length === 4);
+  check('lista visível', p.document.querySelectorAll('#kgate-list .topt').length === 5);
   $(p, '#kgate-skip').dispatchEvent(new p.window.Event('click'));
   await sleep(120);
   check('gate fechou', !$(p, '#kgate').classList.contains('on'));

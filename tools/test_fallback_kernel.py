@@ -235,12 +235,28 @@ def test_ghostlock_split_contract():
     root = _repo_root()
     kj = _load_known()
     assert kj.get("default_target") == "h536x-15.3.4.2402"
-    assert [t["id"] for t in kj["targets"]] == ["h536x-15.0.4.5537", "h536x-15.3.4.2402", "3940x2-16.0.4.853", "3930br-16.0.4.853"]
+    assert [t["id"] for t in kj["targets"]] == ["h536x-15.0.4.5537", "h536x-15.3.4.2402", "3940x2-16.0.4.853", "3930br-16.0.4.853", "4850x-16.0.4.853"]
     leg = next(t for t in kj["targets"] if t["id"] == "h536x-15.0.4.5537")
     v2 = next(t for t in kj["targets"] if t["id"] == "h536x-15.3.4.2402")
     t3940 = next(t for t in kj["targets"] if t["id"] == "3940x2-16.0.4.853")
+    t4850 = next(t for t in kj["targets"] if t["id"] == "4850x-16.0.4.853")
     assert leg["ghostlock_version"] == 1 and v2["ghostlock_version"] == 2
     assert t3940["ghostlock_version"] == 2
+    assert t4850["ghostlock_version"] == 2
+    assert t4850.get("stamp_mode") == "classic", t4850.get("stamp_mode")
+    assert t4850.get("dance_mode") == "helper", t4850.get("dance_mode")
+    assert t4850.get("model_ids") == ["4850X", "ULTRA"], t4850.get("model_ids")
+    assert t4850.get("model_numbers") == [], t4850.get("model_numbers")
+    assert t4850.get("model_names") == [], t4850.get("model_names")
+    assert t4850.get("hw_models") == [], t4850.get("hw_models")
+    assert t4850.get("verified") == ["read", "root"], t4850.get("verified")
+    assert t4850.get("superroot", {}).get("verified") == [], t4850.get("superroot", {}).get("verified")
+    assert t4850.get("superroot", {}).get("lock_optional") is False
+    assert t4850["offsets"]["ghost_buf"] == "0xc0a17b70"
+    assert t4850["offsets"]["panic_on_oops"] == "0xc0a4f76c"
+    assert t4850["superroot"]["grsec_block"] == "0xc0a0c4dc"
+    assert t4850["superroot"]["grsec_lock"] == "0xc0a0c538"
+    assert len(t4850["offsets"]) == 23 and all(str(v).startswith("0x") for v in t4850["offsets"].values())
     assert t3940.get("stamp_mode") == "classic", t3940.get("stamp_mode")
     assert v2.get("stamp_mode") == "v2", v2.get("stamp_mode")
     assert "stamp_mode" not in leg
@@ -370,6 +386,13 @@ def test_ghostlock_split_contract():
     assert "\npanic_on_oops=0xc079f76c\n" in env_3930aeh
     for k in v2keys:
         assert ("\n%s=" % k) in env_3930aeh
+    env_4850 = open(os.path.join(app, "data", "targets", "4850x-16.0.4.853.env"), encoding="utf-8").read()
+    assert "\nid=4850x-16.0.4.853\n" in env_4850 and "\nghostlock_version=2\n" in env_4850
+    assert "\nstamp_mode=classic\n" in env_4850 and "\ndance_mode=helper\n" in env_4850
+    assert "\nmodel_ids=4850X,ULTRA\n" in env_4850
+    assert "\nmodel_numbers=\n" in env_4850 and "\nmodel_names=\n" in env_4850
+    assert "\nlock_optional=0\n" in env_4850
+    assert "\ninit_nsproxy=0xc0a17f1c\n" in env_4850 and "\ninit_cred=0xc0a17fbc\n" in env_4850
     # hashes legacy 1.2.0 preservados (app e tools)
     import hashlib
     for rel, exp in (("apps/miragem-roku/bin/legacy_h536x/gx_bind_soft", "99f5bbc5174afe917fd04425ad389003"),
@@ -411,6 +434,7 @@ int main(int argc, char **argv){
         v2 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "h536x-15.3.4.2402.env"), encoding="utf-8").read()
         t3940 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "3940x2-16.0.4.853.env"), encoding="utf-8").read()
         t3930aeh = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "3930br-16.0.4.853.env"), encoding="utf-8").read()
+        t4850 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "4850x-16.0.4.853.env"), encoding="utf-8").read()
 
         def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None, want_dance=None, want_iov=None, want_shift=None):
             f = os.path.join(td, name)
@@ -434,6 +458,7 @@ int main(int argc, char **argv){
         run("legacy.env", leg, True, 1, 0, 1, 0)
         run("v2.env", v2, True, 2, 1, 0, 0)
         run("3940x2.env", t3940, True, 2, 1, 1, 0)
+        run("4850x.env", t4850, True, 2, 1, 1, 1)
         run("v2_helper.env", v2 + "dance_mode=helper\n", True, 2, 1, 0, 1)
         run("3940_helper.env", t3940 + "dance_mode=helper\n", True, 2, 1, 1, 1)
         run("v2_inline.env", v2 + "dance_mode=inline\n", True, 2, 1, 0, 0)

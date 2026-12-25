@@ -108,6 +108,35 @@ test('modelo especifico: H536X + PTV24G5YR2CP casa; H000X sozinho, TCL e G000X/E
   assert.match(nEnv, /^model_names=ROKU EXPRESS 4K$/m);
   assert.match(nEnv, /^ghost_buf=0xc0a1b84c$/m);
   assert.match(nEnv, /^panic_on_oops=0xc0a4e76c$/m);
+  // 4850X / ULTRA (Roku Ultra, OS 16.0.4.853 G6H): ids ULTRA + 4850X, sem numbers/names
+  const hwUltra = { model: '4850X', modelNumber: '', modelName: '', modelDisplay: 'Ultra' };
+  const uMeta = dev({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'G6H.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', ...hwUltra });
+  const mU = matchTargets(uMeta, KERNELS);
+  assert.equal(mU.matched.length, 1);
+  assert.equal(mU.best.target.id, '4850x-16.0.4.853');
+  assert.equal(targetGhostlockVersion(mU.best.target), 2);
+  assert.deepEqual(targetModelIds(mU.best.target), ['4850X', 'ULTRA']);
+  assert.deepEqual(targetModelNumbers(mU.best.target), []);
+  assert.deepEqual(targetModelNames(mU.best.target), []);
+  assert.deepEqual(targetHwModels(mU.best.target), []);
+  assert.equal(validateDerivedTarget(mU.best.target).ok, true);
+  const uEnv = targetEnvFromTarget(mU.best.target);
+  assert.match(uEnv, /^id=4850x-16\.0\.4\.853$/m);
+  assert.match(uEnv, /^ghostlock_version=2$/m);
+  assert.match(uEnv, /^stamp_mode=classic$/m);
+  assert.match(uEnv, /^dance_mode=helper$/m);
+  assert.match(uEnv, /^lock_optional=0$/m);
+  assert.match(uEnv, /^model_ids=4850X,ULTRA$/m);
+  assert.match(uEnv, /^init_nsproxy=0xc0a17f1c$/m);
+  assert.match(uEnv, /^init_cred=0xc0a17fbc$/m);
+  // H536X / vazio com o mesmo OS/build NAO casam o alvo 4850x (modelDisplay 'Ultra' limpo)
+  assert.equal(matchTargets({ ...uMeta, model: 'H536X', modelNumber: 'H536X', modelName: 'PTV24G5YR2CP', modelDisplay: '' }, KERNELS).matched.length, 0);
+  assert.equal(matchTargets({ ...uMeta, model: '', modelNumber: '', modelName: '', modelDisplay: '' }, KERNELS).matched.length, 0);
+  // 3940X2 com o MESMO OS/build suffix (04E00853A) casa legitimamente o alvo 3940x2,
+  // mas NUNCA o alvo 4850x (modelDisplay 'Express 4K' limpo)
+  const mCross = matchTargets({ ...uMeta, model: '3940X2', modelNumber: '3940BR2', modelName: 'Roku Express 4K', modelDisplay: 'Express 4K' }, KERNELS);
+  assert.equal(mCross.best.target.id, '3940x2-16.0.4.853');
+  assert.equal(mCross.matched.every((x) => x.target.id !== '4850x-16.0.4.853'), true);
   // H536X/PTV, vazio ou model-name errado NAO casam o alvo 16.0.4.853
   assert.equal(matchTargets({ ...nMeta, model: 'H000X', modelNumber: 'H536X', modelName: 'PTV24G5YR2CP' }, KERNELS).matched.length, 0);
   assert.equal(matchTargets({ ...nMeta, modelNumber: '', modelName: '' }, KERNELS).matched.length, 0);
@@ -281,12 +310,19 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
       assert.deepEqual(n.model_names, ['ROKU EXPRESS 4K'], f + ':' + n.id);
       assert.equal(n.model_ids.includes('H000X') || n.model_ids.includes('G000X') || n.model_ids.includes('E450AC58R'), false, f + ':' + n.id);
     }
+    const u = doc.targets.find((x) => x.id === '4850x-16.0.4.853');
+    if (u) {
+      assert.deepEqual(u.model_ids, ['4850X', 'ULTRA'], f + ':' + u.id);
+      assert.deepEqual(u.model_numbers, [], f + ':' + u.id);
+      assert.deepEqual(u.model_names, [], f + ':' + u.id);
+      assert.equal(u.model_ids.includes('H000X') || u.model_ids.includes('G000X') || u.model_ids.includes('E450AC58R'), false, f + ':' + u.id);
+    }
   }
   // zip embutido atualizado (manifest 1.2.10 preservado)
   const files = unzipSync(BASE_ZIP);
   assert.match(dec.decode(files['manifest']), /build_version=11/);
   assert.equal(dec.decode(files['components/MiragemScene.brs']), brs);
-  for (const f of ['bin/kernels.json', 'bin/targets.json', 'targets.json', 'bin/target.env', 'data/targets/h536x-15.0.4.5537.env', 'data/targets/h536x-15.3.4.2402.env', 'data/targets/3940x2-16.0.4.853.env', 'data/targets/3940x2-16.0.4.853.json', 'data/targets/3930br-16.0.4.853.env', 'data/targets/3930br-16.0.4.853.json']) {
+  for (const f of ['bin/kernels.json', 'bin/targets.json', 'targets.json', 'bin/target.env', 'data/targets/h536x-15.0.4.5537.env', 'data/targets/h536x-15.3.4.2402.env', 'data/targets/3940x2-16.0.4.853.env', 'data/targets/3940x2-16.0.4.853.json', 'data/targets/3930br-16.0.4.853.env', 'data/targets/3930br-16.0.4.853.json', 'data/targets/4850x-16.0.4.853.env', 'data/targets/4850x-16.0.4.853.json']) {
     assert.ok(files[f], 'zip contem ' + f);
   }
   const zt = JSON.parse(dec.decode(files['targets.json']));
@@ -300,6 +336,10 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
   assert.match(z3930, /^stamp_mode=classic$/m); assert.match(z3930, /^stamp_shift=0$/m);
   assert.equal(/^stamp_iov=/m.test(z3930), false);
   assert.equal(files['data/targets/3930br-15.3.4.2402.env'], undefined);
+  const uZipEnv = dec.decode(files['data/targets/4850x-16.0.4.853.env']);
+  assert.match(uZipEnv, /^stamp_mode=classic$/m);
+  assert.match(uZipEnv, /^dance_mode=helper$/m);
+  assert.match(uZipEnv, /^lock_optional=0$/m);
   assert.match(legEnv, /^model_numbers=H536X$/m);
   assert.match(legEnv, /^model_names=PTV24G5YR2CP$/m);
   assert.equal(legEnv.includes('\nghost_buf='), false);

@@ -105,14 +105,15 @@ test('payload: target.env runtime completo e parser JS; kernelsDoc prepend/subst
   for (const k of ['ghost_buf', 'init_task', 'init_fs', 'init_nsproxy', 'panic_on_oops']) {
     assert.equal(lp.offsets[k], undefined, 'legacy sem ' + k);
   }
-  // default/latest do kernels.json = 15.3.4 e os quatro alvos presentes
+  // default/latest do kernels.json = 15.3.4 e os cinco alvos presentes
   assert.equal(KERNELS.default_target, 'h536x-15.3.4.2402');
-  assert.deepEqual(KERNELS.targets.map((x) => x.id), ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853', '3930br-16.0.4.853']);
+  assert.deepEqual(KERNELS.targets.map((x) => x.id), ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853', '3930br-16.0.4.853', '4850x-16.0.4.853']);
   assert.equal(KERNELS.targets[0].ghostlock_version, 1);
   assert.equal(KERNELS.targets[1].ghostlock_version, 2);
   assert.equal(KERNELS.targets[2].ghostlock_version, 2);
   assert.equal(KERNELS.targets[3].ghostlock_version, 2);
   assert.equal(KERNELS.targets[3].stamp_shift, 0);
+  assert.equal(KERNELS.targets[4].ghostlock_version, 2);
   assert.equal(p.flags.harden_ptrace, '0x60');
   assert.equal(p.flags.grsec_lock, t.superroot.flags.grsec_lock);
   assert.deepEqual(p.apply, t.superroot.apply);
@@ -329,7 +330,7 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
     }
     assert.ok(Buffer.from(z['bin/srpatch']).includes(Buffer.from('musl')), 'srpatch musl no ZIP');
   }
-  assert.ok(z['bin/kernels.json'] && z['data/targets/h536x-15.0.4.5537.env'] && z['data/targets/h536x-15.3.4.2402.env'] && z['data/targets/3940x2-16.0.4.853.env'] && z['data/targets/3940x2-16.0.4.853.json'] && z['data/targets/3930br-16.0.4.853.env'] && z['data/targets/3930br-16.0.4.853.json']);
+  assert.ok(z['bin/kernels.json'] && z['data/targets/h536x-15.0.4.5537.env'] && z['data/targets/h536x-15.3.4.2402.env'] && z['data/targets/3940x2-16.0.4.853.env'] && z['data/targets/3940x2-16.0.4.853.json'] && z['data/targets/3930br-16.0.4.853.env'] && z['data/targets/3930br-16.0.4.853.json'] && z['data/targets/4850x-16.0.4.853.env'] && z['data/targets/4850x-16.0.4.853.json']);
   assert.equal(z['data/targets/3930br-15.3.4.2402.env'], undefined);
   assert.equal(z['data/targets/3930br-15.3.4.2402.json'], undefined);
   assert.ok(dec.decode(z['bin/kernels.json']).includes('"model_ids"'));
@@ -349,6 +350,8 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   const t3930AehTxt = dec.decode(z['data/targets/3930br-16.0.4.853.env']);
   assert.ok(t3930AehTxt.includes('id=3930br-16.0.4.853') && t3930AehTxt.includes('stamp_mode=classic') && t3930AehTxt.includes('stamp_shift=0'));
   assert.equal(/^stamp_iov=/m.test(t3930AehTxt), false);
+  const t4850Txt = dec.decode(z['data/targets/4850x-16.0.4.853.env']);
+  assert.ok(t4850Txt.includes('id=4850x-16.0.4.853') && t4850Txt.includes('stamp_mode=classic') && t4850Txt.includes('dance_mode=helper') && t4850Txt.includes('lock_optional=0'));
   const binAfter = dec.decode(z['bin/after_root.sh']);
   assert.ok(binAfter.includes('step grsec_lock --no-prim --allow-lock'));
   assert.equal(/step grsec_lock --allow-lock/.test(binAfter), false);
