@@ -371,8 +371,8 @@ int main(int argc, char **argv){
     tcfg_defaults(&c);
     if(argc < 2) return 2;
     int ok = tcfg_load_file(&c, argv[1]);
-    printf("valid=%d ver=%d use_v2=%d legacy=%d stamp_classic=%d err=%s\n",
-           c.valid, c.ghostlock_version, c.use_v2, c.legacy, c.stamp_classic, c.error);
+    printf("valid=%d ver=%d use_v2=%d legacy=%d stamp_classic=%d dance=%d err=%s\n",
+           c.valid, c.ghostlock_version, c.use_v2, c.legacy, c.stamp_classic, c.dance_mode, c.error);
     return (ok && c.valid) ? 0 : 1;
 }
 """
@@ -385,7 +385,7 @@ int main(int argc, char **argv){
         v2 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "h536x-15.3.4.2402.env"), encoding="utf-8").read()
         t3940 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "3940x2-16.0.4.853.env"), encoding="utf-8").read()
 
-        def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None):
+        def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None, want_dance=None):
             f = os.path.join(td, name)
             open(f, "w", encoding="utf-8").write(text)
             r = subprocess.run([exe, f], capture_output=True, text=True)
@@ -397,10 +397,18 @@ int main(int argc, char **argv){
                 assert ("use_v2=%d" % want_v2) in r.stdout, (name, r.stdout)
             if want_stamp is not None:
                 assert ("stamp_classic=%d" % want_stamp) in r.stdout, (name, r.stdout)
+            if want_dance is not None:
+                assert ("dance=%d" % want_dance) in r.stdout, (name, r.stdout)
 
-        run("legacy.env", leg, True, 1, 0, 1)
-        run("v2.env", v2, True, 2, 1, 0)
-        run("3940x2.env", t3940, True, 2, 1, 1)
+        run("legacy.env", leg, True, 1, 0, 1, 0)
+        run("v2.env", v2, True, 2, 1, 0, 0)
+        run("3940x2.env", t3940, True, 2, 1, 1, 0)
+        run("v2_helper.env", v2 + "dance_mode=helper\n", True, 2, 1, 0, 1)
+        run("3940_helper.env", t3940 + "dance_mode=helper\n", True, 2, 1, 1, 1)
+        run("v2_inline.env", v2 + "dance_mode=inline\n", True, 2, 1, 0, 0)
+        run("v2_bad_dance.env", v2 + "dance_mode=foo\n", False)
+        run("legacy_helper.env", leg + "dance_mode=helper\n", False)
+        run("legacy_inline.env", leg + "dance_mode=inline\n", True, 1, 0, 1, 0)
         run("v2_no_stamp.env", "\n".join(l for l in v2.splitlines() if not l.startswith("stamp_mode=")) + "\n", True, 2, 1, 0)
         run("v2_bad_stamp.env", v2.replace("stamp_mode=v2", "stamp_mode=foo"), False)
         run("legacy_stamp_v2.env", leg + "stamp_mode=v2\n", False)

@@ -237,6 +237,11 @@ def stage_assets():
             stamp_mode = str(t.get("stamp_mode") or "v2").strip().lower()
             if stamp_mode not in ("classic", "v2"):
                 raise SystemExit("target %s com stamp_mode invalido (use classic ou v2)" % t.get("id"))
+        dance_mode = str(t.get("dance_mode") or "inline").strip().lower()
+        if dance_mode not in ("inline", "helper"):
+            raise SystemExit("target %s com dance_mode invalido (use inline ou helper)" % t.get("id"))
+        if dance_mode == "helper" and (legacy or ver != 2):
+            raise SystemExit("target %s com dance_mode=helper exige GhostLock v2 nao-legacy (proibido no legacy 15.0.4)" % t.get("id"))
         model_ids = t.get("model_ids")
         if not isinstance(model_ids, list) or not model_ids:
             raise SystemExit("target %s sem model_ids explicitos (modelo obrigatorio; OS/build nao bastam)" % t.get("id"))
@@ -264,6 +269,8 @@ def stage_assets():
         ]
         if ver == 2:
             lines.append("stamp_mode=%s" % stamp_mode)
+        if dance_mode == "helper":
+            lines.append("dance_mode=helper")
         lines += [
             "model=%s" % t.get("model", ""),
             "model_ids=%s" % ",".join(ids_clean),

@@ -180,6 +180,17 @@ do espaço do kernel (`0x80000000`+); os demais são offsets de campo.
   espera original com `usleep`, victim em CPU2, sem `pin(0)` global da main).
   `srpatch_soft.c` usa a mesma regra para o superroot (`grsec_lock` via
   GhostLock clássico no 3940X2).
+- **GhostLock v2 com `dance_mode` opcional (`inline` x `helper`):** campo opcional
+  de `kernels.json`/`target.env`, com sentido apenas em `ghostlock_version: 2`:
+  ausente ou `inline` (padrão) mantém o comportamento atual e a linha **não é
+  emitida** no `target.env`; `helper` executa um processo helper novo e limpo por
+  dance do GhostLock (sem herdar o estado da main) e é serializado como
+  `dance_mode=helper` logo após `stamp_mode`. Valores desconhecidos são
+  rejeitados em todas as camadas (C `target_config.h`, Python
+  `build_parsejson_app.py`, JS `kernels.js`/`payload.js` e BrightScript
+  `MiragemScene.brs`), e `dance_mode=helper` é proibido no alvo legacy v1
+  (H536X 15.0.4.5537) em todas elas — inclusive em `target.env` legado só de
+  metadados. O binário helper por dance é implementado no PR 2b.
 - **Seleção/default:** o app casa kernel/arch/OS/build e grava/instala o
   `target.env`/`target.json` **do alvo escolhido** antes do GhostLock (inclusive
   no 15.0.4 legacy); `bin/target.env`/`bin/target.json` do ZIP e o

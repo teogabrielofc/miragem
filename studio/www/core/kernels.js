@@ -159,6 +159,10 @@ export function ghostlockMetadataErrors(target) {
   const stampMode = String(target?.stamp_mode ?? '').trim().toLowerCase();
   if (stampMode && stampMode !== 'classic' && stampMode !== 'v2') errors.push('stamp_mode invalido (use classic ou v2)');
   if (legacy && stampMode === 'v2') errors.push('stamp_mode=v2 proibido no alvo legacy 15.0.4.5537');
+  const danceMode = String(target?.dance_mode ?? '').trim().toLowerCase();
+  if (danceMode && danceMode !== 'inline' && danceMode !== 'helper') errors.push('dance_mode invalido (use inline ou helper)');
+  if (danceMode === 'helper' && legacy) errors.push('dance_mode=helper proibido no alvo legacy 15.0.4.5537');
+  if (danceMode === 'helper' && ver !== 2) errors.push('dance_mode=helper exige GhostLock v2 (ghostlock_version=2)');
   if (legacy) {
     if (ver && ver !== 1) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
     for (const k of V2_OFFSET_KEYS) {
