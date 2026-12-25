@@ -241,6 +241,14 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.equal(/step grsec_lock --allow-lock/.test(after), false, 'sem --no-prim nao pode (dobra GhostLock)');
   assert.ok(hdr.includes('has_lock')); assert.ok(hdr.includes('c->nflags > d.nflags')); assert.ok(hdr.includes('grsec_lock != grsec_block+flag.grsec_lock'));
   assert.ok(hdr.includes('ghostlock_version')); assert.ok(hdr.includes('GhostLock v2 nunca no alvo legacy 15.0.4'));
+  // helper mode + fallback cpuinfo (PR 2b)
+  assert.ok(gxb.includes('cpuinfo_count'));
+  assert.ok(gxb.includes('CFG.dance_mode'));
+  assert.ok(gxb.includes('helper-read'));
+  assert.ok(gxb.includes('helper-write'));
+  assert.ok(gxb.includes('readlink("/proc/self/exe"'));
+  assert.equal(gxb.includes('/nvram/gx.log'), false);
+  assert.equal(gxb.includes('0x2e46f000'), false);
   assert.ok(gxb.includes('CFG.use_v2 && CFG.ghostlock_version == 2'));
   assert.ok(srp.includes('CFG.use_v2 && CFG.ghostlock_version == 2'));
   assert.ok(gxb.includes('CFG.rq_idle == CFG.rq_curr + 4'), 'H536X le curr+idle em 1 corrida');
@@ -287,10 +295,11 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.ok(z['bin/gx_bind_soft'] && z['bin/srpatch'] && z['bin/sroot_tool'] && z['bin/target.env'] && z['bin/target.json']);
   {
     const { md5: md5fn } = await import('../www/core/bytes.js');
+    const REVS = { gx_bind_soft: '2026-12-25-helper-dances', srpatch: '2026-12-24-classic-spin+diag1' };
     for (const name of ['gx_bind_soft', 'srpatch']) {
       const onDisk = fs.readFileSync(path.join(STUDIO_DIR, '..', 'apps', 'miragem-roku', 'bin', name));
       assert.equal(md5fn(z['bin/' + name]), md5fn(onDisk), 'ZIP embutido sincronizado com bin/' + name);
-      assert.ok(Buffer.from(z['bin/' + name]).includes(Buffer.from('2026-12-24-classic-spin+diag1')), 'binario novo com rev no ZIP: ' + name);
+      assert.ok(Buffer.from(z['bin/' + name]).includes(Buffer.from(REVS[name])), 'binario novo com rev no ZIP: ' + name);
     }
     assert.ok(Buffer.from(z['bin/srpatch']).includes(Buffer.from('musl')), 'srpatch musl no ZIP');
   }
