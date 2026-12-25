@@ -3901,7 +3901,8 @@ function getDeviceInfo() as Object
         res.raw = res.raw + "ECP=" + sv + "/" + sb + "/" + bn
     end if
     if res.hw = "" then res.hw = res.model
-    print "MIRAGEM: devinfo raw model="; res.model; " hw="; res.hw; " ecpHw="; res.ecpHw; " modelNumber="; res.modelNumber; " modelName="; res.modelName; " friendlyModelName="; res.friendlyModelName; " modelDisplay="; res.modelDisplay; " vendor="; res.vendor; " os="; res.os; " build="; res.build; " buildNumber="; res.buildNumber; " ecp="; res.ecp; " tokens="; deviceModelText(res); " "; res.raw
+    print "MIRAGEM: devinfo raw model="; res.model; " hw="; res.hw; " ecpHw="; res.ecpHw; " modelNumber="; res.modelNumber; " modelName="; res.modelName; " friendlyModelName="; res.friendlyModelName
+    print "MIRAGEM: devinfo2 modelDisplay="; res.modelDisplay; " vendor="; res.vendor; " os="; res.os; " build="; res.build; " buildNumber="; res.buildNumber; " ecp="; res.ecp; " tokens="; deviceModelText(res); " "; res.raw
     return res
 end function
 
@@ -4297,28 +4298,28 @@ function dynGrowBytes(st as Object, domain as LongInteger, addr as LongInteger, 
         hx = hx + dynHex2(v)
     end for
     n = take
-    pos = take
-    while n < limit and pos < limit
-        if addr + pos >= pageEnd then exit while
-        c = dynFakeRead(st, domain, addr + pos)
+    cur = take
+    while n < limit and cur < limit
+        if addr + cur >= pageEnd then exit while
+        c = dynFakeRead(st, domain, addr + cur)
         if st["dynReadInvalid"] = true or st["dynReadUnavailable"] = true then return invalid
         m = 0
         if c <> invalid then m = c.Count()
         if m <= 0 then
             hx = hx + "00"
             n = n + 1
-            pos = pos + 1
+            cur = cur + 1
         else
-            rem = limit - n
+            avail = limit - n
             t = m
-            if t > rem then t = rem
+            if t > avail then t = avail
             for i = 0 to t - 1
                 v = c[i]
                 if v < 0 then v = v + 256
                 hx = hx + dynHex2(v)
             end for
             n = n + t
-            pos = pos + t
+            cur = cur + t
         end if
     end while
     out = CreateObject("roByteArray")
