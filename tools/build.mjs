@@ -75,7 +75,7 @@ const targetsJson = JSON.stringify({
   schema: kernels.schema || 1,
   updated: kernels.updated || '',
   default_target: kernels.default_target || (kernels.targets[kernels.targets.length - 1] || {}).id || '',
-  targets: kernels.targets.map((t) => Object.assign({}, t, { payload: payload[t.id] })),
+  targets: kernels.targets.filter((t) => !t.experimental).map((t) => Object.assign({}, t, { payload: payload[t.id] })),
   payload,
 }).replace(/</g, '\\u003c');
 

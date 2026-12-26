@@ -94,6 +94,12 @@ export function deviceHardwareIds(meta) {
   return [...out];
 }
 
+/** Identificadores fortes (modelo/hardware/number), excluindo nome de exibicao. */
+export function deviceStrongModelIds(meta) {
+  return [...new Set([...deviceHardwareIds(meta), ...deviceModelNumberIds(meta),
+    ...modelTokens(meta?.modelIds ?? meta?.model_ids)])];
+}
+
 /** IDs de modelo/hardware reportados pelo aparelho (diagnostico/UI). */
 export function deviceModelIds(meta) {
   return [...new Set([
@@ -108,7 +114,7 @@ export function deviceModelIds(meta) {
  *   (H536X + PTV24G5YR2CP); H000X sozinho, vazio/generico ou outro modelo falha.
  * - Alvos derivados sem par: exige interseção de model_ids com campos do aparelho.
  */
-export function modelMatchesTarget(meta, target) {
+export function modelMatchesTarget(meta, target, opts = {}) {
   const nums = targetModelNumbers(target);
   const names = targetModelNames(target);
   if (nums.length || names.length) {
@@ -120,9 +126,14 @@ export function modelMatchesTarget(meta, target) {
   }
   const tids = targetModelIds(target);
   if (!tids.length) return false; // sem metadado explicito = fail closed
-  const dids = [...new Set([...deviceModelNumberIds(meta), ...deviceModelNameIds(meta), ...deviceHardwareIds(meta)])];
+  const strong = deviceStrongModelIds(meta);
+  if (strong.some((id) => tids.includes(id))) return true;
+  const dids = [...new Set([...strong, ...deviceModelNameIds(meta)])];
   if (!dids.length) return false; // modelo vazio/generico = conservador
-  return dids.some((id) => tids.includes(id));
+  if (!dids.some((id) => tids.includes(id))) return false;
+  // So o nome de exibicao (ex.: ULTRA) casou: exige build completo para
+  // compensar um identificador fraco (evita outro Ultra de build diferente).
+  return !!(opts && opts.fullBuildMatch);
 }
 
 export function h536xModelMetadataOk(target) {
@@ -339,10 +350,11 @@ export function matchTargets(meta, kernelsDoc) {
     checks.push({ name: 'os', expected: target.os, actual: reportedOs || '?', ok: osBaseOk });
     const fullBuildMatch = !!(target.build && buildInfo && buildInfo.includes(target.build));
     const suffixCollision = !!(tSuffix && targets.some((t) => t !== target && targetBuildSuffix(t) === tSuffix && t.build !== target.build));
-    const buildOk = buildInfo
-      ? (fullBuildMatch || (!suffixCollision && !!tSuffix && buildInfo.includes(tSuffix)))
-      : !!((swBuild && tp.buildCode && swBuild === tp.buildCode) ||
-           (!swBuild && tSuffix && reportedOs.endsWith('.' + tSuffix)));
+    let buildOk;
+    if (suffixCollision) buildOk = fullBuildMatch;
+    else if (buildInfo) buildOk = fullBuildMatch || (!!tSuffix && buildInfo.includes(tSuffix));
+    else buildOk = !!((swBuild && tp.buildCode && swBuild === tp.buildCode) ||
+                      (!swBuild && tSuffix && reportedOs.endsWith('.' + tSuffix)));
     checks.push({ name: 'build', expected: target.build, actual: buildInfo || swBuild || '?', ok: buildOk });
     if (buildInfo && !buildOk) {
       const c = checks.find((x) => x.name === 'build');
@@ -361,7 +373,7 @@ export function matchTargets(meta, kernelsDoc) {
       name: 'model',
       expected: expectedModel,
       actual: dModels.join('/') || '?',
-      ok: modelMatchesTarget(meta, target),
+      ok: modelMatchesTarget(meta, target, { fullBuildMatch }),
       note: (!tModels.length && !tNums.length && !tNames.length)
         ? 'alvo sem model_ids (bloqueado)'
         : ((tNums.length || tNames.length) && (!dNums.length || !dNames.length) ? 'modelNumber/modelName vazio ou ambiguo (conservador: bloqueado)' : ''),

@@ -41,7 +41,7 @@ const catalog = JSON.stringify({
   schema: kernels.schema || 1,
   updated: kernels.updated || '',
   default_target: kernels.default_target || (kernels.targets[kernels.targets.length - 1] || {}).id || '',
-  targets: kernels.targets,
+  targets: kernels.targets.filter((t) => !t.experimental),
 }).replace(/</g, '\\u003c');
 let installer = read('app/installer.html').toString('utf8');
 if (!installer.includes('</head>')) { console.error('build_site: installer sem </head>'); process.exit(1); }

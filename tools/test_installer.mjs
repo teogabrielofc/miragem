@@ -93,8 +93,9 @@ function chooseLang(p, l) {
   const gate = $(p, '#kgate');
   check('gate aberto', gate.classList.contains('on'));
   const opts = p.document.querySelectorAll('#kgate-list .topt');
-  check('lista tem 4 alvos', opts.length === 4, 'n=' + opts.length);
-  check('lista tem h536x 15.0.4/15.3.4, 3940x2 16.0.4 e 3930br 16.0.4', [...opts].some((o) => o.getAttribute('data-target') === 'h536x-15.0.4.5537') && [...opts].some((o) => o.getAttribute('data-target') === 'h536x-15.3.4.2402') && [...opts].some((o) => o.getAttribute('data-target') === '3940x2-16.0.4.853') && [...opts].some((o) => o.getAttribute('data-target') === '3930br-16.0.4.853'));
+  check('lista tem 4 alvos (experimental fora do catalogo normal)', opts.length === 4, 'n=' + opts.length);
+  check('lista tem h536x 15.0.4/15.3.4, 3940x2 e 3930br 16.0.4', ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853', '3930br-16.0.4.853'].every((id) => [...opts].some((o) => o.getAttribute('data-target') === id)));
+  check('4850x experimental nao aparece no catalogo normal', [...opts].every((o) => o.getAttribute('data-target') !== '4850x-16.0.4.853'));
   check('default/latest 15.3.4 já vem pré-selecionado', /h536x-15\.3\.4\.2402/.test($(p, '#kgate-note').textContent), $(p, '#kgate-note').textContent);
   check('botão usar habilitado', $(p, '#kgate-use').disabled === false);
   const legOpt = [...opts].find((o) => o.getAttribute('data-target') === 'h536x-15.0.4.5537');

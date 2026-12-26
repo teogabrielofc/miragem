@@ -401,6 +401,26 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   (`gx 99f5bbc5...`, `srpatch 68fb42c4...`). Em reteste, conferir `md5sum` de
   todos os caminhos executáveis (`pkg:/bin/srpatch`, `/tmp/appx/srpatch`,
   `/tmp/miragem/srpatch`, `/nvram/miragem/srpatch`) e o `bin_md5` no log.
+- **Roku Ultra 4850X / 4850R, OS 16.0.4.853 (build `G6H.04E00853A`,
+  kernel `4.9.185-grsec`, armv7, sem KASLR, base `0xc0208000`/`_stext=0xc0300000`) —
+  EXPERIMENTAL / fora do catálogo normal (`experimental: true`):**
+  validado apenas em read e root com o modo clássico via processo helper
+  (`dance_mode=helper`, `stamp_mode=classic`): `read 0xc0a0c2b8` (stamp 16 B)
+  e `real_cred/cred=init_cred` → `uid=0`; a escrita `task->fs=init_fs` foi
+  validada pelo exit status do helper. **Um GhostLock dance por processo**:
+  neste kernel o segundo dance no mesmo processo trava (o caminho absoluto do
+  próprio binário é resolvido antes de trocar `task->fs`; cada escrita roda
+  em um helper novo, serializado e com status checado). `dance_mode=helper` é obrigatório neste
+  alvo (`lock_optional: false`); no modo inline o alvo fica inutilizável.
+  `nsproxy`, escape de chroot, superroot (`grsec_lock` + 12 flags) e
+  persistência **não validados** (helper[4] nsproxy falhou com st=32512);
+  `superroot.verified` vazio e `verified: ["read","root"]`. Os 23 offsets e
+  o bloco `superroot` foram derivados estaticamente pelo
+  `tools/fallback_kernel.py` e conferidos contra os símbolos do kallsyms do
+  dispositivo; nenhum firmware, identificador de dispositivo ou chave. O alvo
+  marcado `experimental: true` fica fora do catálogo normal do instalador,
+  landing e `/api/targets` até completar a validação de chroot/nsproxy/superroot/
+  persistência; não reivindicar superroot.
 - **H536X 15.3.4.2402 (build `DDG.34E02402A`):** validado em root,
   superroot, escape de chroot e root persistente V2 runtime-config em reboot
   real (manager 8090/SSH 22/2222, `attempts=0`, hook restaurado/desativado);

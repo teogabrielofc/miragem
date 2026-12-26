@@ -119,15 +119,21 @@ export function evaluateSupport({ summary = {}, deviceInfo = null, kernelsDoc = 
   };
   const osFull = [osVersion, softwareBuild].filter(Boolean).join('.');
   const kernelMatches = [];
-  for (const tgt of (kernelsDoc?.targets || [])) {
+  const kernelTargets = kernelsDoc?.targets || [];
+  const suffixOf = (t) => /^[^.]*\.(.+)$/.exec(String(t?.build || ''))?.[1] || '';
+  for (const tgt of kernelTargets) {
     const { base, buildCode } = targetOsBase(tgt.os);
-    const tgtSuffix = /\.([0-9A-Fa-f]{5,})$/.exec(String(tgt.build || ''))?.[1] || '';
+    const tgtSuffix = suffixOf(tgt);
     const osOk = !!(osVersion && base === osVersion);
-    const buildOk = !!(
-      (softwareBuild && buildCode && softwareBuild === buildCode) ||
-      (buildNumber && (buildNumber === tgt.build || (tgtSuffix && buildNumber.includes(tgtSuffix))))
-    );
-    const modelOk = modelMatchesTarget(modelInfo, tgt);
+    const suffixCollision = !!(tgtSuffix && kernelTargets.some((t) => t !== tgt && suffixOf(t) === tgtSuffix && t.build !== tgt.build));
+    const fullBuildMatch = !!(buildNumber && tgt.build && buildNumber.includes(tgt.build));
+    const buildOk = suffixCollision
+      ? fullBuildMatch
+      : !!(
+          (softwareBuild && buildCode && softwareBuild === buildCode) ||
+          (buildNumber && (buildNumber === tgt.build || (tgtSuffix && buildNumber.includes(tgtSuffix))))
+        );
+    const modelOk = modelMatchesTarget(modelInfo, tgt, { fullBuildMatch });
     if (osOk && buildOk && modelOk) kernelMatches.push(tgt);
   }
   const uafMatches = [];
@@ -136,7 +142,8 @@ export function evaluateSupport({ summary = {}, deviceInfo = null, kernelsDoc = 
     const swOk = !softwareBuild || String(tgt.software_build || '') === softwareBuild;
     const suffix = String(tgt.build_suffix || '');
     const buildOk = !suffix || !buildNumber || buildNumber.includes(suffix);
-    const modelOk = modelMatchesTarget(modelInfo, tgt);
+    const fullBuildMatch = !!(buildNumber && tgt.build && buildNumber.includes(tgt.build));
+    const modelOk = modelMatchesTarget(modelInfo, tgt, { fullBuildMatch });
     const archOk = !tgt.arch || String(tgt.arch).toLowerCase().startsWith('arm');
     if (osOk && swOk && buildOk && archOk && modelOk) uafMatches.push(tgt);
   }
