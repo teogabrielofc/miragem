@@ -3760,6 +3760,16 @@ function deviceModelNameTokens(info as Object) as Object
     return out
 end function
 
+function deviceStrongModelTokens(info as Object) as Object
+    out = []
+    if info = invalid or type(info) <> "roAssociativeArray" then return out
+    appendModelTokens(out, modelTokenList(fieldStr(info, "model")))
+    appendModelTokens(out, modelTokenList(fieldStr(info, "hw")))
+    appendModelTokens(out, modelTokenList(fieldStr(info, "ecpHw")))
+    appendModelTokens(out, deviceModelNumberTokens(info))
+    return out
+end function
+
 function deviceModelTokens(info as Object) as Object
     out = []
     if info = invalid or type(info) <> "roAssociativeArray" then return out
@@ -3794,7 +3804,7 @@ function tokenListsIntersect(a as Object, b as Object) as Boolean
     return false
 end function
 
-function targetModelCompatible(kt as Object, info as Object) as Boolean
+function targetModelCompatible(kt as Object, info as Object, fullBuildOk as Boolean) as Boolean
     nums = targetModelNumbers(kt)
     names = targetModelNames(kt)
     if nums.Count() > 0 or names.Count() > 0 then
@@ -3807,6 +3817,9 @@ function targetModelCompatible(kt as Object, info as Object) as Boolean
     end if
     tids = targetModelTokens(kt)
     if tids.Count() = 0 then return false
+    strong = deviceStrongModelTokens(info)
+    if tokenListsIntersect(strong, tids) then return true
+    if not fullBuildOk then return false
     dids = deviceModelTokens(info)
     if dids.Count() = 0 then return false
     return tokenListsIntersect(dids, tids)
@@ -3831,7 +3844,7 @@ end function
 function deviceModelMatchesAny(info as Object, targets as Object) as Boolean
     if targets = invalid or targets.Count() = 0 then return false
     for each t in targets
-        if targetModelCompatible(t, info) then return true
+        if targetModelCompatible(t, info, false) then return true
     end for
     return false
 end function
@@ -5024,11 +5037,26 @@ function findParseJsonTarget(info as Object) as Object
         p = Instr(1, tbuild, ".")
         if p > 0 then suffix = Mid(tbuild, p + 1)
         osOk = osCompatible(tos, info)
+        fullBuildOk = (tbuild <> "" and (Instr(1, info.buildNumber, tbuild) > 0 or Instr(1, info.raw, tbuild) > 0))
+        suffixCollision = false
+        for each ot in m.bsTargets
+            if getStr(ot, "id") <> getStr(t, "id") then
+                ob = getStr(ot, "build")
+                osfx = ob
+                op = Instr(1, ob, ".")
+                if op > 0 then osfx = Mid(ob, op + 1)
+                if osfx = suffix and ob <> tbuild then suffixCollision = true
+            end if
+        end for
         buildOk = false
-        if sb <> "" and (TrimStr(info.build) = sb or TrimStr(info.build) = tos + "." + sb) then buildOk = true
-        if suffix <> "" and Instr(1, info.buildNumber, suffix) > 0 then buildOk = true
-        if tbuild <> "" and Instr(1, info.raw, tbuild) > 0 then buildOk = true
-        modelOk = targetModelCompatible(t, info)
+        if suffixCollision then
+            buildOk = fullBuildOk
+        else
+            if sb <> "" and (TrimStr(info.build) = sb or TrimStr(info.build) = tos + "." + sb) then buildOk = true
+            if suffix <> "" and Instr(1, info.buildNumber, suffix) > 0 then buildOk = true
+            if fullBuildOk then buildOk = true
+        end if
+        modelOk = targetModelCompatible(t, info, fullBuildOk)
         print "MIRAGEM: target "; getStr(t, "id"); " osOk="; osOk; " buildOk="; buildOk; " modelOk="; modelOk
         print "MIRAGEM: target need os='"; tos; "' sb='"; sb; "' suffix='"; suffix; "' model_ids='"; targetModelText(t); "' dev os='"; info.os; "' build='"; info.build; "' buildNumber='"; info.buildNumber; "' model='"; deviceModelText(info); "'"
         if not modelOk then
@@ -5061,13 +5089,29 @@ function findKernelTarget(kernelText as String, info as Object) as Object
         if p > 0 then suffix = Mid(kbuild, p + 1)
         kernelOk = kver <> "" and (Instr(1, ver, kver) > 0 or Instr(1, uname, kver) > 0)
         archOk = karch = "" or Instr(1, LCase(uname), LCase(karch)) > 0
+        fullBuildOk = (kbuild <> "" and (Instr(1, buildline, kbuild) > 0 or Instr(1, plid, kbuild) > 0 or Instr(1, "" + info.buildNumber, kbuild) > 0))
+        suffixCollision = false
+        for each ot in m.kernelTargets
+            if getStr(ot, "id") <> getStr(kt, "id") then
+                ob = getStr(ot, "build")
+                osfx = ob
+                op = Instr(1, ob, ".")
+                if op > 0 then osfx = Mid(ob, op + 1)
+                if osfx = suffix and ob <> kbuild then suffixCollision = true
+            end if
+        end for
         buildOk = false
-        if suffix <> "" then
-            if Instr(1, buildline, suffix) > 0 or Instr(1, plid, suffix) > 0 then buildOk = true
-            if Instr(1, "" + info.buildNumber, suffix) > 0 then buildOk = true
+        if suffixCollision then
+            buildOk = fullBuildOk
+        else
+            if suffix <> "" then
+                if Instr(1, buildline, suffix) > 0 or Instr(1, plid, suffix) > 0 then buildOk = true
+                if Instr(1, "" + info.buildNumber, suffix) > 0 then buildOk = true
+            end if
+            if fullBuildOk then buildOk = true
         end if
         osOk = osCompatible(kos, info)
-        modelOk = targetModelCompatible(kt, info)
+        modelOk = targetModelCompatible(kt, info, fullBuildOk)
         print "MIRAGEM: kernel target "; getStr(kt, "id"); " kernelOk="; kernelOk; " archOk="; archOk; " buildOk="; buildOk; " osOk="; osOk; " modelOk="; modelOk
         print "MIRAGEM: kernel need ver='"; kver; "' arch='"; karch; "' suffix='"; suffix; "' os='"; kos; "' model_ids='"; targetModelText(kt); "'"
         print "MIRAGEM: kernel dev VERSION='"; ver; "' UNAME='"; uname; "' BUILD='"; buildline; "' PLID='"; plid; "' ECPbn='"; info.buildNumber; "' modelo='"; deviceModelText(info); "'"
@@ -5557,7 +5601,8 @@ sub startParseJsonInstall()
         end if
         return
     end if
-    if not targetModelCompatible(kt, info2) then
+    kfull = getStr(kt, "build")
+    if not targetModelCompatible(kt, info2, kfull <> "" and Instr(1, ktxt, kfull) > 0) then
         ucmd = startU501Cmd()
         applySysGot()
         runValCmd(ucmd)

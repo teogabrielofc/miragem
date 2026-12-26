@@ -134,9 +134,19 @@ test('modelo especifico: H536X + PTV24G5YR2CP casa; H000X sozinho, TCL e G000X/E
   assert.equal(matchTargets({ ...uMeta, model: '', modelNumber: '', modelName: '', modelDisplay: '' }, KERNELS).matched.length, 0);
   // 3940X2 com o MESMO OS/build suffix (04E00853A) casa legitimamente o alvo 3940x2,
   // mas NUNCA o alvo 4850x (modelDisplay 'Express 4K' limpo)
-  const mCross = matchTargets({ ...uMeta, model: '3940X2', modelNumber: '3940BR2', modelName: 'Roku Express 4K', modelDisplay: 'Express 4K' }, KERNELS);
+  const mCross = matchTargets({ ...uMeta, buildInfo: 'E4H.04E00853A_@20261028_02:10', model: '3940X2', modelNumber: '3940BR2', modelName: 'Roku Express 4K', modelDisplay: 'Express 4K' }, KERNELS);
   assert.equal(mCross.best.target.id, '3940x2-16.0.4.853');
   assert.equal(mCross.matched.every((x) => x.target.id !== '4850x-16.0.4.853'), true);
+  // Outro Roku Ultra em build 16.0.4.853 diferente NAO casa o alvo 4850x
+  assert.equal(matchTargets({ ...uMeta, buildInfo: 'G6H.04E00899A_@20261101_00:00' }, KERNELS).matched.length, 0);
+  // Nome de exibicao 'Ultra' sozinho (hardware 4851X) em build diferente tambem NAO casa
+  assert.equal(matchTargets({ ...uMeta, model: '4851X', modelDisplay: 'Ultra', buildInfo: 'G6H.04E00899A_@20261101_00:00' }, KERNELS).matched.length, 0);
+  // Colisao de sufixo (04E00853A): sem build completa (so softwareBuild=853) bloqueia
+  assert.equal(matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', uname: 'Linux X 4.9.185-grsec armv7l', ...hwUltra }, KERNELS).matched.length, 0);
+  // evaluateSupport tambem exige build completa em colisao de sufixo
+  const supOtherUltra = evaluateSupport({ summary: { ...hwUltra, osVersion: '16.0.4', softwareBuild: '853', buildNumber: 'G6H.04E00899A' }, kernelsDoc: KERNELS, targetsDoc: TARGETS });
+  assert.equal(supOtherUltra.supported, false);
+  assert.equal(supOtherUltra.targetIds.includes('4850x-16.0.4.853'), false);
   // H536X/PTV, vazio ou model-name errado NAO casam o alvo 16.0.4.853
   assert.equal(matchTargets({ ...nMeta, model: 'H000X', modelNumber: 'H536X', modelName: 'PTV24G5YR2CP' }, KERNELS).matched.length, 0);
   assert.equal(matchTargets({ ...nMeta, modelNumber: '', modelName: '' }, KERNELS).matched.length, 0);
@@ -256,11 +266,11 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
   assert.ok(brs.includes('if id = "G000X" or id = "E450AC58R" then return false'));
   // alvos estaticos/legacy/GhostLock so casam com modelo compativel
   const fpj = brs.slice(brs.indexOf('function findParseJsonTarget'), brs.indexOf('function findKernelTarget'));
-  assert.ok(fpj.includes('modelOk = targetModelCompatible(t, info)'));
+  assert.ok(fpj.includes('modelOk = targetModelCompatible(t, info, fullBuildOk)'));
   assert.ok(fpj.includes('if osOk and buildOk and modelOk then'));
   assert.ok(fpj.includes('OS/build iguais NAO bastam'));
   const fkt = brs.slice(brs.indexOf('function findKernelTarget'), brs.indexOf('sub resetInstallerLog'));
-  assert.ok(fkt.includes('modelOk = targetModelCompatible(kt, info)'));
+  assert.ok(fkt.includes('modelOk = targetModelCompatible(kt, info, fullBuildOk)'));
   assert.ok(fkt.includes('if kernelOk and archOk and buildOk and osOk and modelOk then'));
   assert.ok(fkt.includes('OS/build/kernel iguais NAO bastam'));
   assert.ok(brs.includes('function isLegacyH536xIdentity'));
@@ -276,7 +286,7 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
   assert.ok(st.includes('BUILD=" + kvLine(ktxt, "BUILD")'));
   assert.ok(st.includes('startU501Cmd()'));
   assert.ok(st.includes('if kt = invalid then'));
-  assert.ok(st.includes('if not targetModelCompatible(kt, info2) then'));
+  assert.ok(st.includes('targetModelCompatible(kt, info2, kfull <> "" and Instr(1, ktxt, kfull) > 0)'));
   assert.ok(st.includes('coleta segura uid501 (uname/kernel/build) e GhostLock NAO executado'));
   assert.ok(st.includes('if not dynOk and tgt <> invalid then'));
   // autoApplyRoot espera ECP pelo IP antes de decidir alvo estatico
