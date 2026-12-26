@@ -371,8 +371,8 @@ int main(int argc, char **argv){
     tcfg_defaults(&c);
     if(argc < 2) return 2;
     int ok = tcfg_load_file(&c, argv[1]);
-    printf("valid=%d ver=%d use_v2=%d legacy=%d stamp_classic=%d err=%s\n",
-           c.valid, c.ghostlock_version, c.use_v2, c.legacy, c.stamp_classic, c.error);
+    printf("valid=%d ver=%d use_v2=%d legacy=%d stamp_classic=%d dance=%d err=%s\n",
+           c.valid, c.ghostlock_version, c.use_v2, c.legacy, c.stamp_classic, c.dance_mode, c.error);
     return (ok && c.valid) ? 0 : 1;
 }
 """
@@ -385,7 +385,7 @@ int main(int argc, char **argv){
         v2 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "h536x-15.3.4.2402.env"), encoding="utf-8").read()
         t3940 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "3940x2-16.0.4.853.env"), encoding="utf-8").read()
 
-        def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None):
+        def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None, want_dance=None):
             f = os.path.join(td, name)
             open(f, "w", encoding="utf-8").write(text)
             r = subprocess.run([exe, f], capture_output=True, text=True)
@@ -397,10 +397,18 @@ int main(int argc, char **argv){
                 assert ("use_v2=%d" % want_v2) in r.stdout, (name, r.stdout)
             if want_stamp is not None:
                 assert ("stamp_classic=%d" % want_stamp) in r.stdout, (name, r.stdout)
+            if want_dance is not None:
+                assert ("dance=%d" % want_dance) in r.stdout, (name, r.stdout)
 
-        run("legacy.env", leg, True, 1, 0, 1)
-        run("v2.env", v2, True, 2, 1, 0)
-        run("3940x2.env", t3940, True, 2, 1, 1)
+        run("legacy.env", leg, True, 1, 0, 1, 0)
+        run("v2.env", v2, True, 2, 1, 0, 0)
+        run("3940x2.env", t3940, True, 2, 1, 1, 0)
+        run("v2_helper.env", v2 + "dance_mode=helper\n", True, 2, 1, 0, 1)
+        run("3940_helper.env", t3940 + "dance_mode=helper\n", True, 2, 1, 1, 1)
+        run("v2_inline.env", v2 + "dance_mode=inline\n", True, 2, 1, 0, 0)
+        run("v2_bad_dance.env", v2 + "dance_mode=foo\n", False)
+        run("legacy_helper.env", leg + "dance_mode=helper\n", False)
+        run("legacy_inline.env", leg + "dance_mode=inline\n", True, 1, 0, 1, 0)
         run("v2_no_stamp.env", "\n".join(l for l in v2.splitlines() if not l.startswith("stamp_mode=")) + "\n", True, 2, 1, 0)
         run("v2_bad_stamp.env", v2.replace("stamp_mode=v2", "stamp_mode=foo"), False)
         run("legacy_stamp_v2.env", leg + "stamp_mode=v2\n", False)
@@ -412,6 +420,51 @@ int main(int argc, char **argv){
         run("v2_ver1.env", v2.replace("ghostlock_version=2", "ghostlock_version=1"), False)
         run("v2_no_ghostbuf.env", "\n".join(l for l in v2.splitlines() if not l.startswith("ghost_buf=")) + "\n", False)
         run("legacy_id_v2build.env", leg.replace("build_suffix=04E05537A", "build_suffix=34E02402A").replace("build=G1G.04E05537A", "build=DDG.34E02402A"), False)
+        # metadados-only legacy (sem offsets): preservacao de has_dance_mode/dance_mode em tcfg_load_file
+        meta_leg = "format=1\nid=h536x-15.0.4.5537\nkernel=4.9.118\nbuild=G1G.04E05537A\n"
+        run("legacy_meta_helper.env", meta_leg + "dance_mode=helper\n", False)
+        run("legacy_meta_inline.env", meta_leg + "dance_mode=inline\n", True, 1, 0, 1, 0)
+
+
+def test_helper_read_closed_fds():
+    import shutil, subprocess
+    cc = shutil.which("gcc") or shutil.which("cc")
+    if not cc:
+        print("SKIP: compilador C ausente para teste de helper-read com fds fechados")
+        return
+    root = _repo_root()
+    src = r"""
+#define main gx_bind_main_unused
+#include "gx_bind_local.c"
+#undef main
+int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "helper-read") == 0) {
+        if (strcmp(argv[2], "0xc07652f0") != 0) return 3;
+        printf("1f3d6000 1f3e4000\n");
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "closed-fds") == 0) {
+        int report = fcntl(2, F_DUPFD_CLOEXEC, 200);
+        for (int fd = 0; fd <= 127; fd++) close(fd);
+        uint32_t a = 0, b = 0;
+        int rc = run_helper_read("/proc/self/exe", 0xc07652f0, &a, &b);
+        char msg[128];
+        int n = snprintf(msg, sizeof msg, "rc=%d a=%08x b=%08x\n", rc, a, b);
+        if (report >= 0) write(report, msg, (size_t)n);
+        return (rc == 0 && a == 0x1f3d6000 && b == 0x1f3e4000) ? 0 : 1;
+    }
+    return 2;
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        cfile = os.path.join(td, "harness.c")
+        exe = os.path.join(td, "harness")
+        open(cfile, "w").write(src)
+        subprocess.run([cc, "-O2", "-I", os.path.join(root, "exploit", "parsejson"),
+                        cfile, "-o", exe], check=True)
+        r = subprocess.run([exe, "closed-fds"], capture_output=True, text=True, pass_fds=())
+        assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+        assert "rc=0" in (r.stdout + r.stderr), (r.stdout, r.stderr)
 
 
 def _make_kallsyms_blob(relative_base):
@@ -469,6 +522,7 @@ def main():
     test_ghostlock_split_contract()
     test_target_config_c_rules()
     test_high_base_kallsyms_range()
+    test_helper_read_closed_fds()
     print("OK: testes leves de fallback_kernel.py passaram")
 
 

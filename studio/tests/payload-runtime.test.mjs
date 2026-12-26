@@ -110,6 +110,33 @@ test('payload: target.env runtime completo e parser JS; kernelsDoc prepend/subst
   assert.equal(again.targets[0].model, 'Test TV v2');
 });
 
+test('payload: dance_mode helper serializado/parseado e validado; inline/ausente omite a linha', () => {
+  // helper: emitido apos stamp_mode e preservado pelo parseTargetEnv (chave generica)
+  const helper = { ...newTarget(), dance_mode: 'helper' };
+  const envTxt = targetEnvFromTarget(helper);
+  assert.match(envTxt, /^dance_mode=helper$/m);
+  const smIdx = envTxt.indexOf('\nstamp_mode=');
+  const dmIdx = envTxt.indexOf('\ndance_mode=');
+  assert.ok(smIdx >= 0 && dmIdx > smIdx, 'dance_mode deve vir depois de stamp_mode');
+  const parsed = parseTargetEnv(envTxt);
+  assert.equal(parsed.dance_mode, 'helper');
+  // absent/inline: nenhuma linha dance_mode no target.env
+  assert.equal(/^dance_mode=/m.test(targetEnvFromTarget(newTarget())), false, 'default nao emite dance_mode');
+  assert.equal(/^dance_mode=/m.test(targetEnvFromTarget({ ...newTarget(), dance_mode: 'inline' })), false, 'inline nao emite dance_mode');
+  assert.equal(parseTargetEnv('format=1\ndance_mode=helper\n').dance_mode, 'helper');
+  // validacao: valor invalido e helper no legacy v1 sao rejeitados
+  assert.equal(validateDerivedTarget({ ...newTarget(), dance_mode: 'foo' }).ok, false);
+  assert.equal(validateDerivedTarget({ ...legacyTarget(), dance_mode: 'helper' }).ok, false);
+  assert.equal(validateDerivedTarget({ ...legacyTarget(), dance_mode: 'inline' }).ok, true, 'legacy+inline continua valido');
+  const v1Helper = { ...newTarget(), ghostlock_version: 1, dance_mode: 'helper' };
+  assert.equal(validateDerivedTarget(v1Helper).ok, false, 'helper em v1 nao-legacy rejeitado');
+  // ZIP gerado de um alvo helper inclui dance_mode=helper em bin/target.env;
+  // bin/target.env do ZIP base (alvo default) nao tem linha dance_mode
+  const out = buildPatchedAppZip({ baseZipBytes: BASE_ZIP, target: helper, kernelsDoc: KERNELS, autoApplyRoot: true, date: '2026-12-21' });
+  assert.match(dec.decode(unzipSync(out.zipBytes)['bin/target.env']), /^dance_mode=helper$/m);
+  assert.equal(/^dance_mode=/m.test(dec.decode(unzipSync(BASE_ZIP)['bin/target.env'])), false);
+});
+
 test('payload: gera miragem-roku.zip em memoria com kernels.json/target.env/target.json/config autoApplyRoot e preserva o resto', () => {
   const t = newTarget();
   const out = buildPatchedAppZip({ baseZipBytes: BASE_ZIP, target: t, kernelsDoc: KERNELS, autoApplyRoot: true, date: '2026-12-21' });
@@ -216,6 +243,14 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.equal(/step grsec_lock --allow-lock/.test(after), false, 'sem --no-prim nao pode (dobra GhostLock)');
   assert.ok(hdr.includes('has_lock')); assert.ok(hdr.includes('c->nflags > d.nflags')); assert.ok(hdr.includes('grsec_lock != grsec_block+flag.grsec_lock'));
   assert.ok(hdr.includes('ghostlock_version')); assert.ok(hdr.includes('GhostLock v2 nunca no alvo legacy 15.0.4'));
+  // helper mode + fallback cpuinfo (PR 2b)
+  assert.ok(gxb.includes('cpuinfo_count'));
+  assert.ok(gxb.includes('CFG.dance_mode'));
+  assert.ok(gxb.includes('helper-read'));
+  assert.ok(gxb.includes('helper-write'));
+  assert.ok(gxb.includes('readlink("/proc/self/exe"'));
+  assert.equal(gxb.includes('/nvram/gx.log'), false);
+  assert.equal(gxb.includes('0x2e46f000'), false);
   assert.ok(gxb.includes('CFG.use_v2 && CFG.ghostlock_version == 2'));
   assert.ok(srp.includes('CFG.use_v2 && CFG.ghostlock_version == 2'));
   assert.ok(gxb.includes('CFG.rq_idle == CFG.rq_curr + 4'), 'H536X le curr+idle em 1 corrida');
@@ -262,10 +297,11 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.ok(z['bin/gx_bind_soft'] && z['bin/srpatch'] && z['bin/sroot_tool'] && z['bin/target.env'] && z['bin/target.json']);
   {
     const { md5: md5fn } = await import('../www/core/bytes.js');
+    const REVS = { gx_bind_soft: '2026-12-25-helper-dances', srpatch: '2026-12-24-classic-spin+diag1' };
     for (const name of ['gx_bind_soft', 'srpatch']) {
       const onDisk = fs.readFileSync(path.join(STUDIO_DIR, '..', 'apps', 'miragem-roku', 'bin', name));
       assert.equal(md5fn(z['bin/' + name]), md5fn(onDisk), 'ZIP embutido sincronizado com bin/' + name);
-      assert.ok(Buffer.from(z['bin/' + name]).includes(Buffer.from('2026-12-24-classic-spin+diag1')), 'binario novo com rev no ZIP: ' + name);
+      assert.ok(Buffer.from(z['bin/' + name]).includes(Buffer.from(REVS[name])), 'binario novo com rev no ZIP: ' + name);
     }
     assert.ok(Buffer.from(z['bin/srpatch']).includes(Buffer.from('musl')), 'srpatch musl no ZIP');
   }

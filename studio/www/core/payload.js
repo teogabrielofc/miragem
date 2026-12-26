@@ -85,6 +85,10 @@ export function validateDerivedTarget(target) {
   const stampMode = String(target.stamp_mode ?? '').trim().toLowerCase();
   if (stampMode && stampMode !== 'classic' && stampMode !== 'v2') errors.push('stamp_mode invalido (use classic ou v2)');
   if (legacy && stampMode === 'v2') errors.push('stamp_mode=v2 proibido no alvo legacy 15.0.4.5537');
+  const danceMode = String(target.dance_mode ?? '').trim().toLowerCase();
+  if (danceMode && danceMode !== 'inline' && danceMode !== 'helper') errors.push('dance_mode invalido (use inline ou helper)');
+  if (danceMode === 'helper' && legacy) errors.push('dance_mode=helper proibido no alvo legacy 15.0.4.5537');
+  if (danceMode === 'helper' && glv !== 2) errors.push('dance_mode=helper exige GhostLock v2 (ghostlock_version=2)');
   if (legacy && glv === 1) {
     for (const k of PAYLOAD_V2_OFFSET_KEYS) {
       if (offsets[k] !== undefined && offsets[k] !== null && String(offsets[k]) !== 'TODO') errors.push(`campo v2 proibido no legacy 15.0.4: ${k}`);
@@ -157,6 +161,8 @@ export function targetEnvFromTarget(target) {
     `ghostlock_version=${glv}`,
   ];
   if (glv === 2) lines.push(`stamp_mode=${String(target.stamp_mode || 'v2').trim().toLowerCase()}`);
+  const danceMode = String(target.dance_mode ?? '').trim().toLowerCase();
+  if (glv === 2 && danceMode === 'helper') lines.push('dance_mode=helper');
   lines.push(
     `model=${envClean(target.model)}`,
     `model_ids=${targetModelIdList(target).map(envClean).join(',')}`,

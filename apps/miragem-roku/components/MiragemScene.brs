@@ -5166,6 +5166,12 @@ function targetEnvText(kt as Object) as String
         sm = getStr(kt, "stamp_mode")
         if sm = "" then sm = "v2"
         lines.Push("stamp_mode=" + sm)
+        dm = LCase(TrimStr(getStr(kt, "dance_mode")))
+        if dm <> "" and dm <> "inline" and dm <> "helper" then return ""
+        if dm = "helper" then lines.Push("dance_mode=helper")
+    else
+        dm = LCase(TrimStr(getStr(kt, "dance_mode")))
+        if dm <> "" and dm <> "inline" then return ""
     end if
     lines.Push("model=" + getStr(kt, "model"))
     lines.Push("model_ids=" + targetModelIdsCsv(kt))
@@ -5273,6 +5279,8 @@ function isLegacyH536xTarget(kt as Object) as Boolean
     if not isLegacyH536xIdentity(kt) then return false
     if getInt(kt, "ghostlock_version") <> 1 then return false
     if hasAnyV2Offset(kt) then return false
+    dm = LCase(TrimStr(getStr(kt, "dance_mode")))
+    if dm <> "" and dm <> "inline" then return false
     return true
 end function
 
@@ -5284,6 +5292,8 @@ function isV2GhostlockTarget(kt as Object) as Boolean
     if not v2OffsetsPresent(kt) then return false
     sm = getStr(kt, "stamp_mode")
     if sm <> "" and sm <> "classic" and sm <> "v2" then return false
+    dm = LCase(TrimStr(getStr(kt, "dance_mode")))
+    if dm <> "" and dm <> "inline" and dm <> "helper" then return false
     return true
 end function
 
