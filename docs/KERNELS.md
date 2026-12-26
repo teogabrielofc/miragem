@@ -190,7 +190,7 @@ do espaço do kernel (`0x80000000`+); os demais são offsets de campo.
   `build_parsejson_app.py`, JS `kernels.js`/`payload.js` e BrightScript
   `MiragemScene.brs`), e `dance_mode=helper` é proibido no alvo legacy v1
   (H536X 15.0.4.5537) em todas elas — inclusive em `target.env` legado só de
-  metadados. O binário helper por dance é implementado no PR 2b.
+  metadados. O binário helper por dance é implementado neste PR.
 - **Seleção/default:** o app casa kernel/arch/OS/build e grava/instala o
   `target.env`/`target.json` **do alvo escolhido** antes do GhostLock (inclusive
   no 15.0.4 legacy); `bin/target.env`/`bin/target.json` do ZIP e o

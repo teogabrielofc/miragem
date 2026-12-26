@@ -426,6 +426,47 @@ int main(int argc, char **argv){
         run("legacy_meta_inline.env", meta_leg + "dance_mode=inline\n", True, 1, 0, 1, 0)
 
 
+def test_helper_read_closed_fds():
+    import shutil, subprocess
+    cc = shutil.which("gcc") or shutil.which("cc")
+    if not cc:
+        print("SKIP: compilador C ausente para teste de helper-read com fds fechados")
+        return
+    root = _repo_root()
+    src = r"""
+#define main gx_bind_main_unused
+#include "gx_bind_local.c"
+#undef main
+int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "helper-read") == 0) {
+        if (strcmp(argv[2], "0xc07652f0") != 0) return 3;
+        printf("1f3d6000 1f3e4000\n");
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "closed-fds") == 0) {
+        int report = fcntl(2, F_DUPFD_CLOEXEC, 200);
+        for (int fd = 0; fd <= 127; fd++) close(fd);
+        uint32_t a = 0, b = 0;
+        int rc = run_helper_read("/proc/self/exe", 0xc07652f0, &a, &b);
+        char msg[128];
+        int n = snprintf(msg, sizeof msg, "rc=%d a=%08x b=%08x\n", rc, a, b);
+        if (report >= 0) write(report, msg, (size_t)n);
+        return (rc == 0 && a == 0x1f3d6000 && b == 0x1f3e4000) ? 0 : 1;
+    }
+    return 2;
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        cfile = os.path.join(td, "harness.c")
+        exe = os.path.join(td, "harness")
+        open(cfile, "w").write(src)
+        subprocess.run([cc, "-O2", "-I", os.path.join(root, "exploit", "parsejson"),
+                        cfile, "-o", exe], check=True)
+        r = subprocess.run([exe, "closed-fds"], capture_output=True, text=True, pass_fds=())
+        assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+        assert "rc=0" in (r.stdout + r.stderr), (r.stdout, r.stderr)
+
+
 def main():
     test_uimage_crc()
     test_aimage_and_scan()
@@ -435,6 +476,7 @@ def main():
     test_real_kernel_v2_if_available()
     test_ghostlock_split_contract()
     test_target_config_c_rules()
+    test_helper_read_closed_fds()
     print("OK: testes leves de fallback_kernel.py passaram")
 
 
