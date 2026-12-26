@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-24",
+  "updated": "2026-12-25",
   "default_target": "h536x-15.3.4.2402",
   "targets": [
     {
@@ -343,6 +343,122 @@
         "lock_optional": true,
         "note": "validado na TV em 2026-12-24 (Roku Express 4K 3940X2/3940BR2, OS 16.0.4.853 build E4H.04E00853A, kernel 4.9.185-grsec): gx_bind_soft v2 com fallback classico de 16 B (o kernel NAO tem /proc/CMA_threshold; ghost_buf=0xc0a1b84c e apenas placeholder valido, nao e escrito) em read/root/chroot-escape (task->fs=init_fs + task->nsproxy=init_nsproxy); superroot (grsec_lock=0 via GhostLock + 12 flags por sysctl; mount/proc/dmesg/chmod reais) e root+superroot persistentes no boot validados com o worker dedicado do port em 3 reboots reais seguidos. CPU2/CPU3 em hot-unplug no Roku OS 16: gx_bind_local.c pina a main na CPU0 e o victim na CPU1 quando ha <3 CPUs online (ou se pin(2) falhar)."
       }
+    },
+    {
+      "id": "3930br-16.0.4.853",
+      "ghostlock_version": 2,
+      "stamp_mode": "classic",
+      "stamp_shift": 0,
+      "model": "Roku Express 3930BR (3930X)",
+      "model_ids": [
+        "3930X",
+        "3930BR"
+      ],
+      "model_numbers": [
+        "3930BR"
+      ],
+      "model_names": [
+        "EXPRESS"
+      ],
+      "hw_models": [],
+      "os": "16.0.4.853",
+      "build": "AEH.04E00853A",
+      "build_suffix": "04E00853A",
+      "kernel": "4.9.185-grsec",
+      "arch": "armv7",
+      "kimage": "no KASLR (_stext=0xc02081c0, imagem base 0xc0208000)",
+      "verified": [
+        "read",
+        "root",
+        "chroot-escape",
+        "superroot"
+      ],
+      "offsets": {
+        "_stext": "0xc02081c0",
+        "init_cred": "0xc0771cd8",
+        "tcp_wmem_data": "0xc0799950",
+        "__per_cpu_offset": "0xc07652f0",
+        "runqueues": "0xc0757e80",
+        "rq_curr": "0x4a8",
+        "rq_idle": "0x4ac",
+        "task_fs": "0x468",
+        "task_nsproxy": "0x470",
+        "task_real_cred": "0x4e8",
+        "task_cred": "0x578",
+        "fs_root": "0x14",
+        "mnt_namespace_root": "0x10",
+        "rb_erase": "0xc0386734",
+        "current_chrooted": "0xc02d4cf2",
+        "page_offset": "0xc0000000",
+        "task_size": "0xbf000000",
+        "thread_size": "0x2000",
+        "ghost_buf": "0xc0771cd0",
+        "init_task": "0xc076b4c0",
+        "init_fs": "0xc07780d4",
+        "init_nsproxy": "0xc0771c24",
+        "panic_on_oops": "0xc079f76c"
+      },
+      "superroot": {
+        "method": "ghostlock-u32-write",
+        "grsec_block": "0xc0765514",
+        "grsec_lock": "0xc0765564",
+        "apply": [
+          "chroot_caps",
+          "chroot_deny_mount",
+          "chroot_deny_sysctl",
+          "chroot_deny_chmod",
+          "chroot_deny_chroot",
+          "chroot_deny_mknod",
+          "chroot_deny_unix",
+          "chroot_deny_shmat",
+          "chroot_enforce_chdir",
+          "chroot_restrict_nice",
+          "chroot_deny_bad_rename",
+          "chroot_findtask"
+        ],
+        "flags": {
+          "chroot_caps": "0x44",
+          "chroot_deny_bad_rename": "0x48",
+          "chroot_deny_chmod": "0x38",
+          "chroot_deny_chroot": "0x2c",
+          "chroot_deny_fchdir": "0x24",
+          "chroot_deny_mknod": "0x3c",
+          "chroot_deny_mount": "0x20",
+          "chroot_deny_pivot": "0x30",
+          "chroot_deny_shmat": "0x28",
+          "chroot_deny_sysctl": "0x4c",
+          "chroot_deny_unix": "0x1c",
+          "chroot_enforce_chdir": "0x34",
+          "chroot_findtask": "0x18",
+          "chroot_restrict_nice": "0x40",
+          "deter_bruteforce": "0x8",
+          "dmesg": "0xc",
+          "fifo_restrictions": "0x10",
+          "grsec_lock": "0x50",
+          "linking_restrictions": "0x4",
+          "resource_logging": "0x14",
+          "romount_protect": "0x94",
+          "rwxmap_logging": "0x0"
+        },
+        "left_enabled": [
+          "chroot_deny_fchdir",
+          "chroot_deny_pivot",
+          "grsec_lock"
+        ],
+        "verified": [
+          "mount",
+          "proc",
+          "dmesg",
+          "chmod",
+          "mknod",
+          "unix",
+          "shmat",
+          "sysctl"
+        ],
+        "lock_optional": true,
+        "note": "Flags derivadas do bloco grsec 0xc0765514 (sem entradas tpe/tpe_gid/tpe_restrict_all; grsec_lock em flag=0x50). Superroot validado na TV em 2026-12-25: step grsec_lock --no-prim --allow-lock (srpatch musl com danca isolada em filho) 1->0, sroot_tool 12 flags por sysctl (bad=0), efeitos reais mount(tmpfs), mount(proc), klogctl/dmesg, chmod, mknod, unix bind/connect e shmget/shmat; manager restore/apply/lock validado (lock_optional=true)."
+      },
+      "note": "Roku Express 3930BR (3930X/3930BR), Roku OS 16.0.4.853 build AEH.04E00853A, kernel 4.9.185-grsec ARMv7 sem KASLR (imagem base 0xc0208000, _stext=0xc02081c0). Offsets/superroot derivados de /proc/kallsyms + vmlinux AEH (FIT/FDT AImage secao 0x18, payload 3.424.000 B, vmlinux 5.862.128 B sha256 4a206471a4cc43f599897ab4b1f73211747b52bb2ca79f1a6eaffea9a70ed0da) por tools/fallback_kernel.py. Sem /proc/CMA_threshold/write_CMA_threshold_proc: stamp_mode=classic com stamp_shift=0 (em ___sys_sendmsg o buffer address coincide com rt_waiter.tree_entry; copia 12 B parent=target-4/right=value/left=0 preservando pi_tree_entry; sem stamp_iov); ghost_buf=0xc0771cd0 e placeholder alinhado (init_cred-8, nao escrito). Validado na TV em 2026-12-25: read (srpatch musl com CFG/FEATS via mmap e danca isolada por filho), root/chroot-escape (gx_bind_soft staged + root_probe/after_root), superroot (lock 1->0 + 12 flags + efeitos reais), manager 8090/SSH 22/bindsh 2222, exceto persistencia descrita no CHANGELOG; gravacao de 1 via srpatch w nao e segura (teste malformado causou reboot) e restore agora repoe chroot_deny_sysctl antes do lock."
     }
   ]
 }

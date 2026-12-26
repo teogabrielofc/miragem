@@ -235,7 +235,7 @@ def test_ghostlock_split_contract():
     root = _repo_root()
     kj = _load_known()
     assert kj.get("default_target") == "h536x-15.3.4.2402"
-    assert [t["id"] for t in kj["targets"]] == ["h536x-15.0.4.5537", "h536x-15.3.4.2402", "3940x2-16.0.4.853"]
+    assert [t["id"] for t in kj["targets"]] == ["h536x-15.0.4.5537", "h536x-15.3.4.2402", "3940x2-16.0.4.853", "3930br-16.0.4.853"]
     leg = next(t for t in kj["targets"] if t["id"] == "h536x-15.0.4.5537")
     v2 = next(t for t in kj["targets"] if t["id"] == "h536x-15.3.4.2402")
     t3940 = next(t for t in kj["targets"] if t["id"] == "3940x2-16.0.4.853")
@@ -249,6 +249,22 @@ def test_ghostlock_split_contract():
     assert t3940.get("model_names") == ["ROKU EXPRESS 4K"], t3940.get("model_names")
     assert t3940.get("hw_models") == [], t3940.get("hw_models")
     assert t3940.get("kernel") == "4.9.185-grsec" and t3940.get("build") == "E4H.04E00853A"
+    t3930aeh = next(t for t in kj["targets"] if t["id"] == "3930br-16.0.4.853")
+    assert t3930aeh["ghostlock_version"] == 2 and t3930aeh["stamp_mode"] == "classic"
+    assert t3930aeh["stamp_shift"] == 0 and t3930aeh.get("stamp_iov") is None
+    assert t3930aeh["model_ids"] == ["3930X", "3930BR"] and t3930aeh["model_numbers"] == ["3930BR"] and t3930aeh["model_names"] == ["EXPRESS"]
+    assert t3930aeh["hw_models"] == [] and t3930aeh["kernel"] == "4.9.185-grsec" and t3930aeh["build"] == "AEH.04E00853A"
+    assert t3930aeh["os"] == "16.0.4.853" and t3930aeh["build_suffix"] == "04E00853A"
+    assert t3930aeh["verified"] == ["read", "root", "chroot-escape", "superroot"] and t3930aeh["superroot"]["verified"] == ["mount", "proc", "dmesg", "chmod", "mknod", "unix", "shmat", "sysctl"]
+    assert t3930aeh["offsets"]["init_cred"] == "0xc0771cd8" and t3930aeh["offsets"]["tcp_wmem_data"] == "0xc0799950"
+    assert t3930aeh["offsets"]["__per_cpu_offset"] == "0xc07652f0" and t3930aeh["offsets"]["runqueues"] == "0xc0757e80"
+    assert t3930aeh["offsets"]["rq_curr"] == "0x4a8" and t3930aeh["offsets"]["rq_idle"] == "0x4ac"
+    assert t3930aeh["offsets"]["ghost_buf"] == "0xc0771cd0" and t3930aeh["offsets"]["init_task"] == "0xc076b4c0"
+    assert t3930aeh["offsets"]["panic_on_oops"] == "0xc079f76c"
+    assert t3930aeh["superroot"]["grsec_block"] == "0xc0765514" and t3930aeh["superroot"]["grsec_lock"] == "0xc0765564"
+    assert t3930aeh["superroot"]["lock_optional"] is True
+    assert t3930aeh["superroot"]["left_enabled"] == ["chroot_deny_fchdir", "chroot_deny_pivot", "grsec_lock"]
+    assert t3930aeh["superroot"]["flags"]["grsec_lock"] == "0x50" and len(t3930aeh["superroot"]["flags"]) == 22
     # modelo especifico: H536X exige H536X + PTV24G5YR2CP (H000X e' so hw_models, nunca basta)
     for t in (leg, v2):
         assert t.get("model_ids") == ["H536X", "PTV24G5YR2CP"], t.get("model_ids")
@@ -344,6 +360,16 @@ def test_ghostlock_split_contract():
     assert "\nlock_optional=1\n" in env_3940 and "\nghost_buf=0xc0a1b84c\n" in env_3940
     for k in v2keys:
         assert ("\n%s=" % k) in env_3940
+    env_3930aeh = open(os.path.join(app, "data", "targets", "3930br-16.0.4.853.env"), encoding="utf-8").read()
+    assert "\nid=3930br-16.0.4.853\n" in env_3930aeh and "\nghostlock_version=2\n" in env_3930aeh
+    assert "\nlock_optional=1\n" in env_3930aeh
+    assert "\nstamp_mode=classic\n" in env_3930aeh and "\nstamp_shift=0\n" in env_3930aeh
+    assert "\nstamp_iov=" not in env_3930aeh and "\nmodel_ids=3930X,3930BR\n" in env_3930aeh
+    assert "\nmodel_numbers=3930BR\n" in env_3930aeh and "\nmodel_names=EXPRESS\n" in env_3930aeh
+    assert "\nghost_buf=0xc0771cd0\n" in env_3930aeh and "\ntask_cred=0x578\n" in env_3930aeh
+    assert "\npanic_on_oops=0xc079f76c\n" in env_3930aeh
+    for k in v2keys:
+        assert ("\n%s=" % k) in env_3930aeh
     # hashes legacy 1.2.0 preservados (app e tools)
     import hashlib
     for rel, exp in (("apps/miragem-roku/bin/legacy_h536x/gx_bind_soft", "99f5bbc5174afe917fd04425ad389003"),
@@ -371,8 +397,8 @@ int main(int argc, char **argv){
     tcfg_defaults(&c);
     if(argc < 2) return 2;
     int ok = tcfg_load_file(&c, argv[1]);
-    printf("valid=%d ver=%d use_v2=%d legacy=%d stamp_classic=%d dance=%d err=%s\n",
-           c.valid, c.ghostlock_version, c.use_v2, c.legacy, c.stamp_classic, c.dance_mode, c.error);
+    printf("valid=%d ver=%d use_v2=%d legacy=%d stamp_classic=%d stamp_iov=%d stamp_shift=%d dance=%d err=%s\n",
+           c.valid, c.ghostlock_version, c.use_v2, c.legacy, c.stamp_classic, c.stamp_iov, c.stamp_shift, c.dance_mode, c.error);
     return (ok && c.valid) ? 0 : 1;
 }
 """
@@ -384,8 +410,9 @@ int main(int argc, char **argv){
         leg = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "h536x-15.0.4.5537.env"), encoding="utf-8").read()
         v2 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "h536x-15.3.4.2402.env"), encoding="utf-8").read()
         t3940 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "3940x2-16.0.4.853.env"), encoding="utf-8").read()
+        t3930aeh = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "3930br-16.0.4.853.env"), encoding="utf-8").read()
 
-        def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None, want_dance=None):
+        def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None, want_dance=None, want_iov=None, want_shift=None):
             f = os.path.join(td, name)
             open(f, "w", encoding="utf-8").write(text)
             r = subprocess.run([exe, f], capture_output=True, text=True)
@@ -399,6 +426,10 @@ int main(int argc, char **argv){
                 assert ("stamp_classic=%d" % want_stamp) in r.stdout, (name, r.stdout)
             if want_dance is not None:
                 assert ("dance=%d" % want_dance) in r.stdout, (name, r.stdout)
+            if want_iov is not None:
+                assert ("stamp_iov=%d" % want_iov) in r.stdout, (name, r.stdout)
+            if want_shift is not None:
+                assert ("stamp_shift=%d" % want_shift) in r.stdout, (name, r.stdout)
 
         run("legacy.env", leg, True, 1, 0, 1, 0)
         run("v2.env", v2, True, 2, 1, 0, 0)
@@ -409,6 +440,17 @@ int main(int argc, char **argv){
         run("v2_bad_dance.env", v2 + "dance_mode=foo\n", False)
         run("legacy_helper.env", leg + "dance_mode=helper\n", False)
         run("legacy_inline.env", leg + "dance_mode=inline\n", True, 1, 0, 1, 0)
+        run("iov.env", t3940 + "stamp_iov=1\n", True, 2, 1, 1, want_dance=0, want_iov=1, want_shift=4)
+        run("3930br_aeh.env", t3930aeh, True, 2, 1, 1, want_dance=0, want_iov=0, want_shift=0)
+        run("iov_bad.env", t3940 + "stamp_iov=foo\n", False)
+        run("iov_shift0.env", t3940 + "stamp_iov=1\nstamp_shift=0\n", False)
+        run("v2_bad_shift.env", v2.replace("stamp_mode=v2", "stamp_mode=classic") + "stamp_shift=8\n", False)
+        run("v2_nonclassic_shift0.env", v2.replace("stamp_mode=v2", "stamp_mode=v2") + "stamp_shift=0\n", False)
+        run("legacy_shift0.env", leg + "stamp_shift=0\n", False)
+        run("3940_shift4.env", t3940 + "stamp_shift=4\n", True, 2, 1, 1, want_dance=0, want_iov=0, want_shift=4)
+        run("iov_v2.env", t3940.replace("stamp_mode=classic", "stamp_mode=v2") + "stamp_iov=1\n", False)
+        run("legacy_iov.env", leg + "stamp_iov=1\n", False)
+        run("v2_iov.env", v2 + "stamp_iov=1\n", False)
         run("v2_no_stamp.env", "\n".join(l for l in v2.splitlines() if not l.startswith("stamp_mode=")) + "\n", True, 2, 1, 0)
         run("v2_bad_stamp.env", v2.replace("stamp_mode=v2", "stamp_mode=foo"), False)
         run("legacy_stamp_v2.env", leg + "stamp_mode=v2\n", False)

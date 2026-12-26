@@ -242,6 +242,22 @@ def stage_assets():
             raise SystemExit("target %s com dance_mode invalido (use inline ou helper)" % t.get("id"))
         if dance_mode == "helper" and (legacy or ver != 2):
             raise SystemExit("target %s com dance_mode=helper exige GhostLock v2 nao-legacy (proibido no legacy 15.0.4)" % t.get("id"))
+        stamp_shift = t.get("stamp_shift")
+        if stamp_shift is not None:
+            if isinstance(stamp_shift, bool):
+                raise SystemExit("target %s com stamp_shift invalido (use 0 ou 4)" % t.get("id"))
+            try:
+                ss = int(stamp_shift)
+            except Exception:
+                raise SystemExit("target %s com stamp_shift invalido (use 0 ou 4)" % t.get("id"))
+            if ss not in (0, 4):
+                raise SystemExit("target %s com stamp_shift invalido (use 0 ou 4)" % t.get("id"))
+            if legacy and ss != 4:
+                raise SystemExit("target legacy %s com stamp_shift!=4 proibido" % t.get("id"))
+            if ver == 2 and ss != 4:
+                if stamp_mode != "classic" or t.get("stamp_iov"):
+                    raise SystemExit("target %s com stamp_shift=0 exige stamp_mode=classic sem stamp_iov" % t.get("id"))
+            stamp_shift = ss
         model_ids = t.get("model_ids")
         if not isinstance(model_ids, list) or not model_ids:
             raise SystemExit("target %s sem model_ids explicitos (modelo obrigatorio; OS/build nao bastam)" % t.get("id"))
@@ -271,6 +287,13 @@ def stage_assets():
             lines.append("stamp_mode=%s" % stamp_mode)
         if dance_mode == "helper":
             lines.append("dance_mode=helper")
+        if ver == 2:
+            if t.get("stamp_iov"):
+                if stamp_mode != "classic":
+                    raise SystemExit("target %s com stamp_iov exige stamp_mode=classic" % t.get("id"))
+                lines.append("stamp_iov=1")
+            if stamp_shift is not None:
+                lines.append("stamp_shift=%d" % stamp_shift)
         lines += [
             "model=%s" % t.get("model", ""),
             "model_ids=%s" % ",".join(ids_clean),

@@ -127,6 +127,10 @@ target_env_ok() {
         gv = val["ghostlock_version"]
         sm = tolower(val["stamp_mode"])
         if (sm != "" && sm != "classic" && sm != "v2") { print "stamp_mode invalido (use classic ou v2)"; exit 1 }
+        ss = val["stamp_shift"]
+        if (ss != "" && ss != "0" && ss != "4") { print "stamp_shift invalido (use 0 ou 4)"; exit 1 }
+        if (ss == "0" && sm != "classic") { print "stamp_shift=0 exige stamp_mode=classic"; exit 1 }
+        if (is_old && ss != "" && ss != "4") { print "stamp_shift!=4 proibido no legacy 15.0.4"; exit 1 }
         if (is_old) {
             if (val["id"] != "h536x-15.0.4.5537") { print "id legacy inesperado: " val["id"]; exit 1 }
             if (gv != "" && gv != "1") { print "legacy 15.0.4 exige ghostlock_version=1"; exit 1 }

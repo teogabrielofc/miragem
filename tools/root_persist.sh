@@ -115,6 +115,15 @@ validate_target_env() {
         gv = val["ghostlock_version"]
         sm = tolower(val["stamp_mode"])
         if (sm != "" && sm != "classic" && sm != "v2") { print "stamp_mode invalido (use classic ou v2)"; exit 1 }
+        si = tolower(val["stamp_iov"])
+        if (si != "" && si != "0" && si != "1") { print "stamp_iov invalido (use 0 ou 1)"; exit 1 }
+        if (si == "1" && sm != "classic") { print "stamp_iov exige stamp_mode=classic"; exit 1 }
+        if (si == "1" && is_old) { print "stamp_iov proibido no legacy 15.0.4"; exit 1 }
+        ss = val["stamp_shift"]
+        if (ss != "" && ss != "0" && ss != "4") { print "stamp_shift invalido (use 0 ou 4)"; exit 1 }
+        if (ss == "0" && sm != "classic") { print "stamp_shift=0 exige stamp_mode=classic"; exit 1 }
+        if (ss == "0" && si == "1") { print "stamp_shift=0 incompativel com stamp_iov"; exit 1 }
+        if (is_old && ss != "" && ss != "4") { print "stamp_shift!=4 proibido no legacy 15.0.4"; exit 1 }
         if (is_old) {
             if (val["id"] != "h536x-15.0.4.5537") { print "id legacy inesperado: " val["id"]; exit 1 }
             if (gv != "" && gv != "1") { print "legacy 15.0.4 exige ghostlock_version=1"; exit 1 }
@@ -169,6 +178,27 @@ build_bundle() {
         picked_env="$MIRAGEM_TARGET_ENV_OVERRIDE"
     fi
     # 2) senao escolhe o target.env embutido em data/targets/*.env que casa com kernel/build da TV
+    #    (com sufixo de build compartilhado, p.ex. E4H/AEH.04E00853A, prefere o build completo)
+    if [ -z "$picked_env" ] && { [ -n "$tvk" ] || [ -n "$tvb" ]; }; then
+        if [ -n "$tvb" ]; then
+            while IFS= read -r e; do
+                [ -n "$e" ] || continue
+                cand_tmp="$out/.target-env-cand.$$"
+                unzip -p "$ZIP" "$e" > "$cand_tmp" 2>/dev/null || continue
+                cand_bld="$(sed -n 's/^build=//p' "$cand_tmp" | head -n 1 | tr -d '[:space:]')"
+                if [ -n "$cand_bld" ] && validate_target_env "$cand_tmp" "$tvk" "$tvb" >/dev/null 2>&1; then
+                    case "$tvb" in
+                        "$cand_bld"|"$cand_bld"_*)
+                            mv -f "$cand_tmp" "$out/appx/target.env" || die "falha copiando target.env do ZIP"
+                            picked_env="$e"
+                            break
+                            ;;
+                    esac
+                fi
+                rm -f "$cand_tmp"
+            done < <(unzip -Z1 "$ZIP" 'data/targets/*.env' 2>/dev/null)
+        fi
+    fi
     if [ -z "$picked_env" ] && { [ -n "$tvk" ] || [ -n "$tvb" ]; }; then
         while IFS= read -r e; do
             [ -n "$e" ] || continue

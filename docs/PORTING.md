@@ -329,6 +329,34 @@ kernel, mudou o layout: os offsets antigos escrevem em memória arbitrária e
 podem dar **panic** ou corromper a TV. A tabela completa está em
 `exploit/README.md` e em `kernels.json` (entrada `h536x-15.0.4.5537`).
 
+**Caso 3930BR 16.0.4.853 AEH (2026-12-25, validado):** após o update pendente
+a TV passou a reportar OS 16.0.4.853 build `AEH.04E00853A` (`4.9.185-grsec`,
+base `0xc0208000`/`_stext=0xc02081c0`), que ganhou o alvo
+`3930br-16.0.4.853` (23 offsets + superroot derivados do vmlinux AEH;
+`grsec_block=0xc0765514`, `grsec_lock=0xc0765564`). Neste kernel o `address`
+de `___sys_sendmsg` coincide com `rt_waiter.tree_entry`, então o stamp clássico
+usa `stamp_mode=classic` + `stamp_shift=0` (copia 12 B `parent=target-4`/
+`right=value`/`left=0`, preservando `pi_tree_entry`; sem `stamp_iov`).
+**Validação TV:** read com `srpatch` musl após corrigir o `.bss` gigante
+(`CFG`/`FEATS` via `mmap` no `main`; ver `KERNELS.md` §2.2), cada dança em
+filho (`stamp_shift=0`) para `step`/restore; root + chroot-escape com
+`gx_bind_soft` staged + `after_root`; superroot com `step grsec_lock
+--no-prim --allow-lock` (1→0), `sroot_tool` 12 flags e efeitos reais
+(`mount(tmpfs)`, `mount(proc)`, `dmesg`, `chmod`, `mknod`, unix, shmat,
+sysctl), `lock_optional:true`; `verified: ["read","root","chroot-escape",
+"superroot"]`. **Fluxo padrão do app 1.2.11** (ZIP final → descoberta dinâmica
+→ GhostLock → manager 8090/SSH 22/bindsh 2222) validado; o app usa janela
+quieta `quietTicks=100` (~40 s) em `stamp_shift=0` porque polls
+`Val/system()` durante o GhostLock staged perturbavam o timing e causaram
+reboot. **Persistência V2 `MODE=experimental`** validada em 2 reboots
+controlados (bundle 31 arquivos/manifest OK, hook `/nvram/SharedObjectNumPages`,
+`attempts=0`, root/superroot/manager/SSH em ~79 s) e depois desativada
+(hook original ausente restaurado). `AEH` e `E4H` compartilham o sufixo
+`04E00853A`: o match precisa do build completo (`root_persist*.sh`/Studio
+corrigidos). Houve 2 reboots não planejados na validação (teste malformado
+`srpatch w` com valor 1, e poll do app antes do fix `quietTicks`) sem comando
+de flash/MTD/U-Boot/update; o SO continuou AEH.
+
 ## 1.1 Portar é **duas** coisas: root e superroot — ambos **obrigatórios**
 
 O mesmo GhostLock serve para o root e para o **superroot** (desligar as travas

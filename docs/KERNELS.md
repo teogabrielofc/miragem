@@ -3,18 +3,25 @@
 Registro das builds de kernel em que o **GhostLock** tem offsets confirmados.
 O arquivo de dados é **`kernels.json`** (raiz do repositório).
 
-O Miragem roda no **Roku OS 15.0.4/15.3.4** por dois caminhos: em **TVs Roku com
-Ginga/DTV Play** (fluxo original) e, **sem Ginga**, pelo app Roku **ParseJSON
-UAF** (`miragem-roku.zip`, `Miragem 1.2.10`, dev mode/sideload). O registro tem
-duas entradas verificadas na TV no **H536X / Philco PTV24G5YR2CP**, kernel
-**4.9.118 ARMv7** sem KASLR: **15.0.4.5537** (build `G1G.04E05537A`, caminho
-legacy 1.2.0) e **15.3.4.2402** (build `DDG.34E02402A`, GhostLock v2 —
-`ghost_buf`/`init_task`/`init_fs`/`init_nsproxy`/`panic_on_oops` — validado em
-root, superroot e reboot real com persistência V2 runtime-config/experimental).
-Outras builds entram como novas entradas em `kernels.json` (basta portar o
-GhostLock — `docs/PORTING.md`, com autoport via uid 501); até lá, o
-app/instalador deve recusar o GhostLock em kernel desconhecido (e o app
-ParseJSON abre o fallback uid 501 `u501sh` 2223 para coleta/port).
+O Miragem roda no **Roku OS 15.0.4/15.3.4/16.0.4** por dois caminhos: em **TVs
+Roku com Ginga/DTV Play** (fluxo original) e, **sem Ginga**, pelo app Roku
+**ParseJSON UAF** (`miragem-roku.zip`, `Miragem 1.2.11`, dev mode/sideload). O
+registro (`kernels.json`, 5 alvos) tem entradas verificadas na TV para o
+**H536X / Philco PTV24G5YR2CP** (kernel **4.9.118 ARMv7** sem KASLR):
+**15.0.4.5537** (build `G1G.04E05537A`, caminho legacy 1.2.0) e **15.3.4.2402**
+(build `DDG.34E02402A`, GhostLock v2 — `ghost_buf`/`init_task`/`init_fs`/
+`init_nsproxy`/`panic_on_oops` — validado em root, superroot e reboot real com
+persistência V2 runtime-config/experimental); para o **Roku Express 4K
+3940X2/3940BR2** em **16.0.4.853** (`E4H.04E00853A`, `4.9.185-grsec`,
+`stamp_mode=classic`/16 B) validação completa em root/superroot/escape/reboot;
+e para o **Roku Express 3930BR/3930X** em **16.0.4.853** (`AEH.04E00853A`,
+`4.9.185-grsec`, `stamp_mode=classic` + `stamp_shift=0`) validação completa
+(read/root/chroot-escape/superroot, fluxo padrão do app 1.2.11 e persistência
+V2 `MODE=experimental` em 2 reboots controlados). Outras builds entram como novas
+entradas em `kernels.json` (basta portar o GhostLock — `docs/PORTING.md`, com
+autoport via uid 501); até lá, o app/instalador deve recusar o GhostLock em
+kernel desconhecido (e o app ParseJSON abre o fallback uid 501 `u501sh` 2223
+para coleta/port).
 
 > O root persistente pós-boot V2 (**Miragem v1.1.1 / Studio 1.1.1 — em
 > app Roku 1.2.10)** foi validado em reboot real na H536X 15.0.4.5537
@@ -169,8 +176,16 @@ do espaço do kernel (`0x80000000`+); os demais são offsets de campo.
   `tree_entry.__rb_parent_color = alvo-4`, `rb_right = valor`, `rb_left = 0`,
   mantendo `waiter->task/lock/prio` do frame real do futex). `stamp_mode`
   ausente em target.env v2 antigo assume `v2`; o código NÃO decide pelo
-  `access("/proc/CMA_threshold")`. `ghost_buf` continua obrigatório no schema
-  como placeholder válido no modo clássico (não é escrito).
+  `access("/proc/CMA_threshold")`. O modo clássico aceita `stamp_iov=1`
+  opcional (iovstack de 6 iovecs em `___sys_sendmsg`) para kernels em que o
+  buffer `address` não coincide com o `rt_waiter`; o caminho de 16 B padrão
+  fica inalterado (`stamp_iov` ausente). No **3930BR 16.0.4.853 (AEH)** o `address`
+  de `___sys_sendmsg` coincide com `rt_waiter.tree_entry`: o alvo declara
+  `stamp_shift=0` (default `4` nos demais; só `0`/`4` são aceitos, `!=4`
+  proibido no legacy 15.0.4, e `0` exige `stamp_mode=classic` sem `stamp_iov`)
+  e o kernel copia 12 B (`parent=target-4`, `right=value`, `left=0`)
+  preservando `pi_tree_entry`. `ghost_buf` continua obrigatório no schema como
+  placeholder válido no modo clássico (não é escrito).
   No modo clássico o victim pode cair para CPU1 com <3 CPUs online (CPU2/CPU3
   em hot-unplug no Roku OS 16) ou se `pin(2)` falhar; a main fica na CPU0 e a
   espera do `g_stamped` é spin puro em userspace até o stamp (o victim só
@@ -285,6 +300,53 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
 
 ## 2. Estado atual (honesto)
 
+- **Roku Express 3930BR (3930X), OS 16.0.4.853 (build `AEH.04E00853A`),
+  kernel `4.9.185-grsec`, armv7, sem KASLR (base `0xc0208000`/`_stext=0xc02081c0`),
+  alvo `3930br-16.0.4.853` — VALIDADO (`verified:
+  ["read","root","chroot-escape","superroot"]`, `superroot.verified:
+  ["mount","proc","dmesg","chmod","mknod","unix","shmat","sysctl"]`,
+  `lock_optional:true`):** 23 offsets + bloco `superroot` derivados de
+  `/proc/kallsyms` + vmlinux AEH pelo `tools/fallback_kernel.py`
+  (`init_cred=0xc0771cd8`, `tcp_wmem_data=0xc0799950`,
+  `__per_cpu_offset=0xc07652f0`, `runqueues=0xc0757e80`, `rq_curr=0x4a8`,
+  `rq_idle=0x4ac`, `task_fs=0x468`, `task_nsproxy=0x470`,
+  `task_real_cred=0x4e8`, `task_cred=0x578`, `rb_erase=0xc0386734`,
+  `current_chrooted=0xc02d4cf2`, `ghost_buf=0xc0771cd0` placeholder
+  (`init_cred-8`, não escrito), `init_task=0xc076b4c0`, `init_fs=0xc07780d4`,
+  `init_nsproxy=0xc0771c24`, `panic_on_oops=0xc079f76c`; superroot
+  `grsec_block=0xc0765514`, `grsec_lock=0xc0765564` em `flags=0x50`,
+  `left_enabled` sem `tpe`/`tpe_gid`/`tpe_restrict_all`, `lock_optional:true`).
+  **Stamp:** sem `/proc/CMA_threshold`, declara `stamp_mode=classic` +
+  `stamp_shift=0` (sem `stamp_iov`): `address` de `___sys_sendmsg` coincide com
+  `rt_waiter.tree_entry` e o stamp copia 12 B (`parent=target-4`, `right=value`,
+  `left=0`) preservando `pi_tree_entry`. **Validação TV (2026-12-25):** read
+  (`srpatch` musl com `.bss`/`CFG`/`FEATS` via `mmap` executou `r 0xc07652f0` →
+  `1f3d6000 1f3e4000`); root/chroot-escape (`gx_bind_soft` staged +
+  `after_root`: `self_root=/`, `p1_root=/`, `root_ls`); superroot com
+  `srpatch step grsec_lock --no-prim --allow-lock` (1→0) + `sroot_tool` 12
+  flags (`bad=0`) + efeitos reais `mount(tmpfs)`, `mount(proc)`, `dmesg/klogctl`,
+  `chmod`, `mknod`, socket `AF_UNIX` bind/connect e `shmget`/`shmat`; manager
+  `restore` → `apply/lock/0xc0765564` revalidado; **fluxo padrão do app 1.2.11**
+  (ZIP final via portal → descoberta dinâmica → GhostLock → `after_root` →
+  manager 8090/SSH 22/bindsh 2222; `/api/status` `root=true`,
+  `/api/superroot` `active=true findtask=0 lock=0`); **persistência V2
+  `MODE=experimental`** com bundle de 31 arquivos/MANIFEST OK/hook
+  `/nvram/SharedObjectNumPages`/`attempts=0` em **2 reboots controlados**
+  (root/superroot/manager/SSH subiram em ~79 s, `attempts=0`, hook restaurado),
+  depois desativada via manager (hook original ausente restaurado, `HAD_PRE=0`,
+  `ENABLED` removido, bundle re-stageado).
+  **Cuidado/reboots:** `AEH` e `E4H` compartilham `build_suffix=04E00853A`;
+  apenas o build completo desambigua `3930br-16.0.4.853` x
+  `3940x2-16.0.4.853` (corrigido em `root_persist*.sh`/Studio). Nesta
+  validação houve 2 reboots não planejados: (1) teste malformado
+  `srpatch w 0xc0765560 1` (escrita de valor 1 pelo GhostLock não é segura;
+  usar `restore`/sysctl — causou reboot); (2) fluxo padrão do app antes do fix
+  `quietTicks` (polling `Val/system` a cada 0,8 s durante o GhostLock staged
+  perturbava o timing e causava reboot). Corrigido: `srpatch` isola cada dança
+  em filho (`stamp_shift=0`), `restore` repõe `chroot_deny_sysctl` antes do
+  lock, e o app mantém janela quieta `quietTicks=100` (~40 s) antes de voltar
+  a consultar `after.log`; depois disso o fluxo padrão fechou sem reboot. O SO
+  permaneceu AEH 16.0.4.853 e não houve flash/MTD/U-Boot/update/FOTA emitido.
 - **Roku Express 4K 3940X2 / 3940BR2, OS 16.0.4.853 (build `E4H.04E00853A`,
   kernel `4.9.185-grsec`, armv7, sem KASLR, base `0xc0208000`/`_stext=0xc0300000`):**
   validado em read (`0xc0a102b4` → `a=2fe60000 b=2fe6e000`), root e escape de
@@ -418,6 +480,35 @@ sem root (uid 501) e sem gravar `kernels.json`:
   o modo rápido `apply/lock` foi validado.
 - `--emit-json` grava cópia do JSON gerado; o script nunca edita
   `kernels.json` sozinho.
+
+## 2.2 `srpatch` musl estático e o fix de `.bss` (`CFG`/`FEATS` via `mmap`)
+
+No alvo AEH `stamp_mode=classic`/`stamp_shift=0`, o `srpatch` musl estático
+com `CFG` (~8,3 KB) e `FEATS` (~5,4 KB) em `.bss` estático quebrava a corrida
+GhostLock em silêncio (o layout grande de BSS deslocava TLS/libc no binário
+musl). `exploit/parsejson/srpatch_soft.c` agora aloca `CFG` e `FEATS` com
+`mmap(MAP_PRIVATE|MAP_ANONYMOUS)` no início do `main` (`static tcfg_t *CFGp;
+#define CFG (*CFGp)`), antes de `tcfg_load`/`init_feats`. Com isso o `srpatch`
+musl (`zig cc -target arm-linux-musleabi -O2 -static -no-pie`) voltou a ler e
+escrever no AEH; binário atual md5 `797de4f9c46861589001ef0be583af57`
+(150.836 B), validado na TV em `r 0xc07652f0` → `1f3d6000 1f3e4000`
+(`tcp_wmem.data` repontado). **Dança isolada no AEH:** no `stamp_shift=0`,
+`kread2`/`kwrite` rodam cada dança em processo filho (`ghost_dance_one`), pois
+duas danças sequenciais na mesma task falham silenciosamente nesse kernel
+(ex.: `step` = pré-primitiva `kread2` + `kwrite`); isso tornou
+`step grsec_lock --no-prim --allow-lock` confiável. **Restore:** `srpatch
+restore` agora repõe `chroot_deny_sysctl=1` por último (antes do
+`grsec_lock=1`), corrigindo o bug que deixava esse flag em 0; validado na TV
+(flags 1, `grsec_lock=1`; manager `apply/lock` reaplicou 0). O `gx_bind_soft`
+glibc staged (`a4eddbe1588da0664505cb1062ed05d8`) continua sendo o fluxo de
+root/escape; o `sroot_tool` idem build. O app Roku 1.2.11 aplica janela quieta
+`quietTicks=100` para alvos `stamp_shift=0`: durante ~40 s após lançar o
+`gx_bind_soft esc` ele não executa `Val()/system()` de polling (cada poll
+gerava forks/execs que perturbavam o timing do GhostLock staged no AEH e
+causaram reboot); outros alvos mantêm o polling original. **Regra:**
+`srpatch` nunca deve ser recompilado com glibc (o caminho clássico 3940X2/AEH
+depende do musl estático); o build `tools/build_parsejson_app.py` preserva o
+`srpatch` musl pré-compilado se `MUSL_CC`/`zig` não estiverem presentes.
 
 ## 3. Regra de seleção (para instalador e exploit)
 

@@ -117,6 +117,18 @@ editar `kernels.json`/scripts à mão. Funciona em TV com **dev mode** e app dev
 
 - O payload GhostLock é executado **na TV** (pelo app), não no PC; não há
   validação em hardware automática para kernels novos.
+  No build **`AEH.04E00853A`** o alvo `3930br-16.0.4.853` (`4.9.185-grsec`)
+  está **validado** (`verified: ["read","root","chroot-escape","superroot"]`,
+  `lock_optional:true`): `stamp_mode=classic` + `stamp_shift=0`, read com
+  `srpatch` musl (fix de `.bss`: `CFG`/`FEATS` via `mmap`; dança isolada em
+  filho para `step`/restore), root/chroot-escape com `gx_bind_soft` staged,
+  superroot (`step grsec_lock` 1→0 + `sroot_tool` 12 flags + efeitos reais
+  mount/proc/dmesg/chmod/mknod/unix/shmat), fluxo padrão do app 1.2.11
+  (dinâmica → GhostLock → manager 8090/SSH 22/2222) e persistência V2
+  `MODE=experimental` em 2 reboots controlados (depois desativada com hook
+  original restaurado). O app usa janela quieta `quietTicks=100` no AEH; não
+  use `srpatch w` com valor 1 (teste malformado causou reboot). `AEH`/`E4H`
+  dividem `04E00853A`: confira o build completo.
 - O ParseJSON UAF/descoberta dinâmica depende do layout `libBrightScript`/libc
   da build; se a descoberta falhar, o app mostra fallback/bloqueio sem escrever.
   O relato de campo do **Roku OS 16.0.4 build 853 (issue #3)** não completava a

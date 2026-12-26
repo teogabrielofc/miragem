@@ -23,12 +23,26 @@ o app **não executa o GhostLock**: sobe o shell **uid 501** (`u501sh`, porta
 **2223**) para o PC coletar/portar com `tools/fallback_kernel.py` (veja
 `docs/PORTING.md`, `docs/KERNELS.md` e `docs/SUPERROOT.md`). Requisitos comuns:
 Roku OS **15.0.4/15.3.4** e **16.0.4 build 853 no 3940X2/3940BR2**
-(`stamp_mode=classic`); **não atualize outras TVs para 16.x** (remove a cadeia
-de certificados usada pelo MITM/Ginga; outras builds 16.0.4 não foram
-validadas); root/superroot são **por boot** e não há flash/MTD/U-Boot/update.
+(`E4H.04E00853A`, `stamp_mode=classic`) ou no **3930BR/3930X**
+(`AEH.04E00853A`, `stamp_mode=classic` + `stamp_shift=0`, validado);
+**não atualize outras TVs para 16.x** (remove a cadeia de certificados usada
+pelo MITM/Ginga; outras builds 16.0.4 não foram validadas); root/superroot são
+**por boot** e não há flash/MTD/U-Boot/update.
 A H536X 15.3.4.2402 (`DDG.34E02402A`) foi validada com GhostLock v2
 (`stamp_mode=v2`, `ghost_buf`/`init_task`/`init_fs`/`init_nsproxy`/`panic_on_oops`)
 e root persistente V2 runtime-config/experimental em reboot real.
+O **Roku Express 3930BR / 3930X / 16.0.4.853 (`AEH.04E00853A`, `4.9.185-grsec`)**
+tem o alvo **`3930br-16.0.4.853`**, **validado**:
+`verified: ["read","root","chroot-escape","superroot"]`, `lock_optional:true`
+(`srpatch` musl com `CFG`/`FEATS` via `mmap`, dança isolada em filho no
+`stamp_shift=0`, restore com `chroot_deny_sysctl` correto; `gx_bind_soft`
+staged; `sroot_tool`; efeitos reais mount/proc/dmesg/chmod/mknod/unix/shmat).
+O fluxo padrão do app 1.2.11 (ZIP final → dinâmica → GhostLock → manager
+8090/SSH 22/2222) e a persistência V2 `MODE=experimental` em 2 reboots
+controlados foram validados (app com janela quieta `quietTicks=100` durante o
+GhostLock AEH; hook depois desativado/restaurado). `AEH`/`E4H` compartilham o
+sufixo `04E00853A`, então o match exige o build completo. Veja `KERNELS.md`
+§2 e `CHANGELOG.md`.
 
 > **Duas senhas diferentes:** a **senha do portal dev** (Digest, porta 80) é
 > definida por você no modo desenvolvedor da TV e **não tem valor padrão** no

@@ -70,6 +70,15 @@ export function validateTargetEnvForDevice(envText, { kernel = '', buildInfo = '
   const envStampMode = String(env.stamp_mode ?? '').trim().toLowerCase();
   if (envStampMode && envStampMode !== 'classic' && envStampMode !== 'v2') errors.push('stamp_mode invalido (use classic ou v2)');
   if (legacy && envStampMode === 'v2') errors.push('stamp_mode=v2 proibido no alvo legacy 15.0.4.5537');
+  const envStampIov = String(env.stamp_iov ?? '').trim().toLowerCase();
+  if (envStampIov && envStampIov !== '0' && envStampIov !== '1') errors.push('stamp_iov invalido (use 0 ou 1)');
+  if (envStampIov === '1' && envStampMode !== 'classic') errors.push('stamp_iov exige stamp_mode=classic');
+  if (envStampIov === '1' && (legacy || glv === 1)) errors.push('stamp_iov exige GhostLock v2 fora do legacy 15.0.4.5537');
+  const envStampShift = String(env.stamp_shift ?? '').trim().toLowerCase();
+  if (envStampShift && envStampShift !== '0' && envStampShift !== '4') errors.push('stamp_shift invalido (use 0 ou 4)');
+  if (envStampShift === '0' && envStampMode !== 'classic') errors.push('stamp_shift=0 exige stamp_mode=classic');
+  if (envStampShift === '0' && envStampIov === '1') errors.push('stamp_shift=0 incompativel com stamp_iov');
+  if ((legacy || glv === 1) && envStampShift && envStampShift !== '4') errors.push('stamp_shift!=4 proibido no legacy 15.0.4');
   if (!glv) missing.push('ghostlock_version');
   if (legacy) {
     if (glv && glv !== 1) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');

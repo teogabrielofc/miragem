@@ -231,12 +231,13 @@ test('gzip, zImage, xz (hook PC) e raw com marcadores', async () => {
   assert.equal(sy.ok, true); assert.equal(sy.symbols._stext.hex, '0x80100000');
 });
 
-test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 15.3.4 x v2 3940X2 16.0.4 e default/latest', () => {
+test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4 x v2 3940X2 16.0.4 x v2 3930BR 16.0.4 e default/latest', () => {
   assert.equal(KERNELS.default_target, 'h536x-15.3.4.2402');
-  assert.equal(KERNELS.targets.length, 3);
+  assert.equal(KERNELS.targets.length, 4);
   const leg = KERNELS.targets.find((t) => t.id === 'h536x-15.0.4.5537');
   const v2 = KERNELS.targets.find((t) => t.id === 'h536x-15.3.4.2402');
   const t3940 = KERNELS.targets.find((t) => t.id === '3940x2-16.0.4.853');
+  const t3930aeh = KERNELS.targets.find((t) => t.id === '3930br-16.0.4.853');
   assert.equal(leg.ghostlock_version, 1);
   assert.equal(v2.ghostlock_version, 2);
   assert.equal(t3940.ghostlock_version, 2);
@@ -257,6 +258,26 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 15.3.4 x v2 
   assert.deepEqual(t3940.model_names, ['ROKU EXPRESS 4K']);
   assert.deepEqual(t3940.hw_models, []);
   assert.equal(t3940.superroot.lock_optional, true);
+  assert.equal(t3930aeh.ghostlock_version, 2);
+  assert.equal(t3930aeh.stamp_mode, 'classic');
+  assert.equal(t3930aeh.stamp_shift, 0);
+  assert.equal(t3930aeh.stamp_iov, undefined);
+  assert.equal(t3930aeh.os, '16.0.4.853');
+  assert.equal(t3930aeh.build, 'AEH.04E00853A');
+  assert.equal(t3930aeh.kernel, '4.9.185-grsec');
+  assert.deepEqual(t3930aeh.model_ids, ['3930X', '3930BR']);
+  assert.deepEqual(t3930aeh.model_numbers, ['3930BR']);
+  assert.deepEqual(t3930aeh.model_names, ['EXPRESS']);
+  assert.deepEqual(t3930aeh.hw_models, []);
+  assert.deepEqual(t3930aeh.verified, ['read', 'root', 'chroot-escape', 'superroot']);
+  assert.deepEqual(t3930aeh.superroot.verified, ['mount', 'proc', 'dmesg', 'chmod', 'mknod', 'unix', 'shmat', 'sysctl']);
+  assert.equal(t3930aeh.superroot.lock_optional, true);
+  assert.equal(t3930aeh.superroot.grsec_lock, '0xc0765564');
+  assert.equal(t3930aeh.offsets.init_cred, '0xc0771cd8');
+  assert.equal(t3930aeh.offsets.tcp_wmem_data, '0xc0799950');
+  assert.equal(t3930aeh.offsets.ghost_buf, '0xc0771cd0');
+  assert.equal(t3930aeh.offsets.panic_on_oops, '0xc079f76c');
+  for (const k of v2keys) assert.ok(/^0x[0-9a-fA-F]+$/.test(t3930aeh.offsets[k]), 'v2 3930BR AEH tem ' + k);
   assert.equal(t3940.offsets.ghost_buf, '0xc0a1b84c');
   assert.equal(t3940.offsets.panic_on_oops, '0xc0a4e76c');
   assert.equal(leg.offsets.init_cred, '0x8092f2bc');
@@ -291,6 +312,19 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 15.3.4 x v2 
   const m3940Wrong = matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'E4H.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', model: 'H000X', modelNumber: 'H536X', modelName: 'PTV24G5YR2CP' }, KERNELS);
   assert.equal(m3940Wrong.matched.length, 0);
   assert.equal(matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'E4H.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', model: '' }, KERNELS).matched.length, 0);
+  // Roku Express 3930BR em 16.0.4.853 (build AEH) casa o alvo 3930br-16.0.4.853 (nao 3940X2)
+  const hw3930 = { model: '3930X', modelNumber: '3930BR', modelName: 'EXPRESS' };
+  // ECP com modelDisplayName "Roku Express" tambem casa (token EXPRESS)
+  const m3930d = matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'AEH.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', model: '3930X', modelNumber: '3930BR', modelDisplayName: 'Roku Express' }, KERNELS);
+  assert.equal(m3930d.best.target.id, '3930br-16.0.4.853');
+  const m3930New = matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'AEH.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', ...hw3930 }, KERNELS);
+  assert.equal(m3930New.matched.length, 1);
+  assert.equal(m3930New.best.target.id, '3930br-16.0.4.853');
+  assert.equal(m3930New.best.target.stamp_shift, 0);
+  assert.ok(m3930New.best.checks.every((c) => c.ok));
+  assert.equal(matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'E4H.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', ...hw3930 }, KERNELS).matched.length, 0);
+  // H536X com build 16.0.4 853 AEH NAO casa 3930BR
+  assert.equal(matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'AEH.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', model: 'H000X', modelNumber: 'H536X', modelName: 'PTV24G5YR2CP' }, KERNELS).matched.length, 0);
   // G000X (Element E450AC58R) com MESMO OS 15.0.4 build 5537 NAO pode casar H536X
   const mSameOsWrongModel = matchTargets({ kernel: '4.9.118', arch: 'armv7', os: '15.0.4', softwareBuild: '5537', buildInfo: 'G1G.04E05537A_@20251007', uname: 'Linux X 4.9.118 armv7l', model: 'G000X', modelNumber: 'G000X', modelName: 'E450AC58R' }, KERNELS);
   assert.equal(mSameOsWrongModel.matched.length, 0);
@@ -306,10 +340,10 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 15.3.4 x v2 
   assert.equal(mNoModel.matched.length, 0);
   const mGenericModel = matchTargets({ kernel: '4.9.118', arch: 'armv7', os: '15.0.4', softwareBuild: '5537', buildInfo: 'G1G.04E05537A_@20251007', uname: 'Linux X 4.9.118 armv7l', model: 'Roku TV' }, KERNELS);
   assert.equal(mGenericModel.matched.length, 0);
-  // Studio resources espelham a mesma tabela (3 alvos + default)
+  // Studio resources espelham a mesma tabela (4 alvos + default)
   const res = JSON.parse(fs.readFileSync(path.join(STUDIO_DIR, 'www/resources/kernels.json'), 'utf8'));
   assert.equal(res.default_target, 'h536x-15.3.4.2402');
-  assert.deepEqual(res.targets.map((t) => [t.id, t.ghostlock_version]), [['h536x-15.0.4.5537', 1], ['h536x-15.3.4.2402', 2], ['3940x2-16.0.4.853', 2]]);
+  assert.deepEqual(res.targets.map((t) => [t.id, t.ghostlock_version]), [['h536x-15.0.4.5537', 1], ['h536x-15.3.4.2402', 2], ['3940x2-16.0.4.853', 2], ['3930br-16.0.4.853', 2]]);
 });
 
 test('kernels.json: matching de alvos, mismatch de kernel/build e validacao de simbolos', () => {

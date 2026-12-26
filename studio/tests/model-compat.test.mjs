@@ -113,6 +113,22 @@ test('modelo especifico: H536X + PTV24G5YR2CP casa; H000X sozinho, TCL e G000X/E
   assert.equal(matchTargets({ ...nMeta, modelNumber: '', modelName: '' }, KERNELS).matched.length, 0);
   assert.equal(matchTargets({ ...nMeta, modelNumber: '3940BR2', modelName: '' }, KERNELS).matched.length, 0);
   assert.equal(matchTargets({ ...nMeta, modelNumber: '3940BR2', modelName: 'Roku TV' }, KERNELS).matched.length, 0);
+  // 3930BR com build 16.0.4.853 AEH casa o alvo 3930br-16.0.4.853 (nao 3940X2)
+  const hw3930 = { model: '3930X', modelNumber: '3930BR', modelName: 'EXPRESS' };
+  // build 15.3.4.2402 (AEG.34E02402A) nao tem alvo valido/empacotado
+  assert.equal(matchTargets(dev({ kernel: '4.9.185-grsec', os: '15.3.4', softwareBuild: '2402', buildInfo: 'AEG.34E02402A_@20260822_18:23', ...hw3930 }), KERNELS).matched.length, 0);
+  assert.equal(matchTargets(dev({ kernel: '4.9.185-grsec', os: '16.0.4', softwareBuild: '853', buildInfo: 'AEH.04E00853A_@20261028_02:10', model: 'H000X', modelNumber: 'H536X', modelName: 'PTV24G5YR2CP' }), KERNELS).matched.length, 0);
+  const m3930Aeh = matchTargets(dev({ kernel: '4.9.185-grsec', os: '16.0.4', softwareBuild: '853', buildInfo: 'AEH.04E00853A_@20261028_02:10', ...hw3930 }), KERNELS);
+  assert.equal(m3930Aeh.matched.length, 1);
+  assert.equal(m3930Aeh.best.target.id, '3930br-16.0.4.853');
+  assert.equal(m3930Aeh.best.target.stamp_shift, 0);
+  const env3930Aeh = targetEnvFromTarget(m3930Aeh.best.target);
+  assert.match(env3930Aeh, /^id=3930br-16\.0\.4\.853$/m);
+  assert.match(env3930Aeh, /^stamp_mode=classic$/m);
+  assert.match(env3930Aeh, /^stamp_shift=0$/m);
+  assert.equal(/^stamp_iov=/m.test(env3930Aeh), false);
+  assert.equal(validateTargetEnvForDevice(env3930Aeh, { kernel: '4.9.185-grsec', buildInfo: 'AEH.04E00853A_@20261028_02:10', ...hw3930 }).ok, true);
+  assert.equal(validateTargetEnvForDevice(env3930Aeh.replace(/^stamp_shift=.*$/m, 'stamp_shift=8'), { kernel: '4.9.185-grsec', buildInfo: 'AEH.04E00853A_@20261028_02:10', ...hw3930 }).ok, false);
 });
 
 test('Studio/discovery/persistencia: G000X/TCL/H000X nao recebem GhostLock; H536X v1/v2 seguem e target.env leva modelo especifico', () => {
@@ -249,6 +265,15 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
       assert.deepEqual(t.hw_models, ['H000X'], f + ':' + t.id);
       assert.equal(t.model_ids.includes('H000X') || t.model_ids.includes('G000X') || t.model_ids.includes('E450AC58R'), false, f + ':' + t.id);
     }
+    assert.equal(doc.targets.some((x) => x.id === '3930br-15.3.4.2402'), false, f + ': alvo 15.3.4 nao pode estar no catalogo');
+    const m3930doc = doc.targets.find((x) => x.id === '3930br-16.0.4.853');
+    if (m3930doc) {
+      assert.deepEqual(m3930doc.model_ids, ['3930X', '3930BR'], f + ':' + m3930doc.id);
+      assert.deepEqual(m3930doc.model_numbers, ['3930BR'], f + ':' + m3930doc.id);
+      assert.deepEqual(m3930doc.model_names, ['EXPRESS'], f + ':' + m3930doc.id);
+      assert.deepEqual(m3930doc.hw_models, [], f + ':' + m3930doc.id);
+      assert.equal(m3930doc.stamp_shift, 0, f + ':' + m3930doc.id);
+    }
     const n = doc.targets.find((x) => x.id === '3940x2-16.0.4.853');
     if (n) {
       assert.deepEqual(n.model_ids, ['3940X2', '3940BR2'], f + ':' + n.id);
@@ -261,7 +286,7 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
   const files = unzipSync(BASE_ZIP);
   assert.match(dec.decode(files['manifest']), /build_version=11/);
   assert.equal(dec.decode(files['components/MiragemScene.brs']), brs);
-  for (const f of ['bin/kernels.json', 'bin/targets.json', 'targets.json', 'bin/target.env', 'data/targets/h536x-15.0.4.5537.env', 'data/targets/h536x-15.3.4.2402.env', 'data/targets/3940x2-16.0.4.853.env', 'data/targets/3940x2-16.0.4.853.json']) {
+  for (const f of ['bin/kernels.json', 'bin/targets.json', 'targets.json', 'bin/target.env', 'data/targets/h536x-15.0.4.5537.env', 'data/targets/h536x-15.3.4.2402.env', 'data/targets/3940x2-16.0.4.853.env', 'data/targets/3940x2-16.0.4.853.json', 'data/targets/3930br-16.0.4.853.env', 'data/targets/3930br-16.0.4.853.json']) {
     assert.ok(files[f], 'zip contem ' + f);
   }
   const zt = JSON.parse(dec.decode(files['targets.json']));
@@ -271,6 +296,10 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
   const legEnv = dec.decode(files['data/targets/h536x-15.0.4.5537.env']);
   assert.match(legEnv, /^model_ids=H536X,PTV24G5YR2CP$/m);
   assert.match(dec.decode(files['data/targets/3940x2-16.0.4.853.env']), /^stamp_mode=classic$/m);
+  const z3930 = dec.decode(files['data/targets/3930br-16.0.4.853.env']);
+  assert.match(z3930, /^stamp_mode=classic$/m); assert.match(z3930, /^stamp_shift=0$/m);
+  assert.equal(/^stamp_iov=/m.test(z3930), false);
+  assert.equal(files['data/targets/3930br-15.3.4.2402.env'], undefined);
   assert.match(legEnv, /^model_numbers=H536X$/m);
   assert.match(legEnv, /^model_names=PTV24G5YR2CP$/m);
   assert.equal(legEnv.includes('\nghost_buf='), false);

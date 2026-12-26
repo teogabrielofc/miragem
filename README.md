@@ -41,7 +41,22 @@ Inclui o **Miragem Studio**, app portátil com o **mesmo codebase** para **PC (E
 > runtime-config com `ghost_buf`/`init_task`/`init_fs`/`init_nsproxy`/
 > `panic_on_oops`). Também é v2 o alvo **3940X2 16.0.4.853** (`4.9.185-grsec`,
 > `stamp_mode=classic`/fallback clássico de 16 B sem `/proc/CMA_threshold`;
-> `ghost_buf` é placeholder). O H536X 15.3.4.2402 declara `stamp_mode=v2` e
+> `ghost_buf` é placeholder). Também é v2 o alvo **3930BR 16.0.4.853**
+> (`AEH.04E00853A`, `4.9.185-grsec`): `stamp_mode=classic` + `stamp_shift=0`
+> (sem `stamp_iov`; `address` de `___sys_sendmsg` coincide com
+> `rt_waiter.tree_entry`), **validado** (`verified:
+> ["read","root","chroot-escape","superroot"]`, `superroot.verified:
+> ["mount","proc","dmesg","chmod","mknod","unix","shmat","sysctl"]`,
+> `lock_optional:true`). O `.bss` grande do `srpatch` musl foi corrigido com
+> `CFG`/`FEATS` via `mmap`; cada dança do `srpatch` em `stamp_shift=0` roda em
+> filho (evita duas danças na mesma task), o `restore` repõe
+> `chroot_deny_sysctl` antes do lock, e o app Roku mantém uma janela quieta
+> (`quietTicks=100` no alvo AEH) durante o GhostLock staged para não
+> interferir no timing. Fluxo padrão do app (dinâmica → `u501sh`/GhostLock →
+> `after_root` → manager 8090/SSH 22/2222) validado na TV; persistência V2
+> `MODE=experimental` validada em 2 reboots controlados (hook restaurado e
+> depois desativado). O H536X
+> 15.3.4.2402 declara `stamp_mode=v2` e
 > preserva o caminho CMA já validado; `stamp_mode` ausente em target.env v2
 > antigo assume `v2` por compatibilidade.
 > O `default_target`/default/latest do ZIP e do Studio é a
@@ -181,6 +196,7 @@ O `tools/fallback_kernel.py` coleta tudo via shell uid 501 (porta 2223, sem root
 - **H536X / 15.0.4.5537 (validado):** kernel em `Firmware` → AImage `imgARMcCprod` → seção `kind=0x18` (`0x4598000`) → uImage gzip (`0x4598100`); sem root, `--scan-mtd Firmware` lê 4.360.448 B em ~7,2 s, extrai o kernel 9.986.048 B e **casa exatamente** os 18 offsets + `grsec_block`/`grsec_lock`/flags do `kernels.json` conhecido. Rescue H536X (kallsyms próprio) também derivado sem misturar `/proc/kallsyms` live.
 - **H536X / 15.3.4.2402 (validado, GhostLock v2):** kernel exato `DDG.34E02402A_@20260822_18:59` derivado pelo `fallback_kernel.py` (`todos=[]`) com os **23 offsets** (18 clássicos + `ghost_buf`, `init_task`, `init_fs`, `init_nsproxy`, `panic_on_oops`) e superroot; validado na TV em root, chroot-escape, superroot (`findtask=0`/`lock=0`, `mount(tmpfs)` real) e reboot persistente V2 runtime-config/experimental (`attempts=0`, hook restaurado).
 - **Roku Express 4K 3940X2 / 3940BR2 (validado, GhostLock v2):** OS 16.0.4.853 build `E4H.04E00853A`, kernel `4.9.185-grsec` armv7 sem KASLR (base `0xc0208000`); 23 offsets derivados de `/proc/kallsyms` + disassembly e validados na TV (o `fallback_kernel.py` ainda não extrai o kallsyms embutido dessa imagem — endereços `0xc0...` fora da faixa `0x80000000` do parser). Validado em read, root, chroot-escape (`task->fs=init_fs` + `task->nsproxy=init_nsproxy`) com o `gx_bind_soft` genérico v2 (fallback clássico de 16 B), superroot (`grsec_lock=0` + 12 flags por sysctl) e root+superroot persistentes no boot em 3 reboots reais.
+- **Roku Express 3930BR / 3930X (validado, GhostLock v2):** OS 16.0.4.853 build `AEH.04E00853A`, kernel `4.9.185-grsec` armv7 sem KASLR (base `0xc0208000`/`_stext=0xc02081c0`); 23 offsets + superroot derivados do vmlinux AEH pelo `fallback_kernel.py`; `stamp_mode=classic` + `stamp_shift=0` (copia 12 B para `tree_entry` preservando `pi_tree_entry`; sem `stamp_iov`). Validado em read (`srpatch` musl com fix de `.bss`/`mmap`: `0xc07652f0` → `1f3d6000 1f3e4000`), root/chroot-escape (`gx_bind_soft` staged + `after_root`), superroot (`srpatch step grsec_lock --no-prim --allow-lock` 1→0 + `sroot_tool` 12 flags; efeitos reais `mount(tmpfs)`, `mount(proc)`, `dmesg/klogctl`, `chmod`, `mknod`, socket unix, `shmget/shmat`; `lock_optional:true`), fluxo padrão do app 1.2.11 (dinâmica → GhostLock → manager 8090/SSH 22/bindsh 2222; `/api/status` root=true, `/api/superroot` active=true findtask=0 lock=0) e persistência V2 `MODE=experimental` em 2 reboots controlados (`attempts=0`, hook ativo no boot; depois desativado e hook original restaurado/ausente). `srpatch` em `stamp_shift=0` isola cada dança em filho; o app usa janela quieta `quietTicks=100` durante o GhostLock. `AEH` e `E4H` dividem o sufixo `04E00853A`; somente o build completo desambigua.
 - **Semp S42R (análise offline, não validada em TV):** `update.roku.tcl.roku` decriptado (AES-128-CBC, IV zero, PKCS7, chave pública conhecida) → TAR com `MLG.14E38300A` (main, build-info `DDG.14E38300A`) e `MLG.14R38300A` (rescue); kernels Linux 4.9.118 (2026-08-05) extraídos e offsets/superroot derivados estaticamente (`role=main`/`rescue`). `os` semântico/modelo S42R/`kimage` ficam `TODO` até validar na TV.
 - **Método:** kallsyms embutido (Linux 4.9 ARM/Thumb-2), ELF32, uImage com CRC header+data, gzip/lzma/xz, AImage/TAR/squashfs, disassembly Capstone e leitura de `ctl_table` para struct offsets e bloco grsecurity.
 - **Limites:** offsets de kernel continuam por build; sem validação em hardware (leitura/root/escape/superroot) não use como alvo verificado.
@@ -194,11 +210,11 @@ Saídas: [`brightscript-re/fallback/h536x-mtd-u501/`](https://github.com/teogabr
 | Item | Estado |
 |---|---|
 | Modelos | Qualquer TV Roku com **dev mode/portal** (ParseJSON UAF) **ou** com **Ginga** (fluxo Ginga, 15.0.4) — verificado no **H536X / Philco PTV24G5YR2CP** e no **Roku Express 4K 3940X2 / 3940BR2** |
-| Roku OS | **15.0.4** (`15.0.4.5537` / `G1G.04E05537A`) e **15.3.4** (`15.3.4.2402` / `DDG.34E02402A`) verificados no H536X (GhostLock v2 nesta última); **16.0.4** (`16.0.4.853` / `E4H.04E00853A`) verificado no 3940X2 (GhostLock v2 com fallback clássico); outra build precisa validar offsets/GhostLock |
-| Kernel | **Linux 4.9.118 ARMv7** (H536X) e **4.9.185-grsec ARMv7** (3940X2), sem KASLR; outros kernels via autoport/port manual |
+| Roku OS | **15.0.4** (`15.0.4.5537` / `G1G.04E05537A`) e **15.3.4** (`15.3.4.2402` / `DDG.34E02402A`) verificados no H536X (GhostLock v2 nesta última); **16.0.4** (`16.0.4.853` / `E4H.04E00853A`) verificado no 3940X2 (GhostLock v2 com fallback clássico) e **16.0.4.853** (`AEH.04E00853A`) validado no 3930BR (read/root/chroot-escape/superroot; persistência experimental); outra build precisa validar offsets/GhostLock |
+| Kernel | **Linux 4.9.118 ARMv7** (H536X) e **4.9.185-grsec ARMv7** (3940X2/3930BR), sem KASLR; outros kernels via autoport/port manual |
 | Região | Brasil (Ginga/ISDB-Tb) **ou** fora do Brasil via ParseJSON UAF + dev mode/sideload |
 | Root / superroot | Sessão (por boot); superroot obrigatório para apps NDK/multi-plugin/manager |
-| Roku OS 16.0 | **Parcialmente validado no 16.0.4 build 853 (issue #3) no 3940X2/3940BR2:** ParseJSON UAF com descoberta dinâmica em runtime → uid 501 → GhostLock v2 (`stamp_mode=classic`, fallback clássico de 16 B; o kernel não tem `/proc/CMA_threshold`) → root/superroot/escape → root+superroot persistentes no boot (3 reboots reais, worker dedicado do port). O 16.x remove a cadeia de certificados do MITM do fluxo Ginga (Ginga/DTV não se aplica) e **outras builds/modelos 16.x seguem não validados** — não atualize para 16.0 sem alvo em `kernels.json`; detalhes em [`docs/KERNELS.md`](docs/KERNELS.md) e [`docs/PARSEJSON-UAF.md`](docs/PARSEJSON-UAF.md) §5 |
+| Roku OS 16.0 | **Validado no 16.0.4 build 853 (issue #3) no 3940X2/3940BR2 (`E4H.04E00853A`):** ParseJSON UAF com descoberta dinâmica em runtime → uid 501 → GhostLock v2 (`stamp_mode=classic`, fallback clássico de 16 B; o kernel não tem `/proc/CMA_threshold`) → root/superroot/escape → root+superroot persistentes no boot (3 reboots reais, worker dedicado do port). **Validado também no 3930BR/3930X 16.0.4.853 (`AEH.04E00853A`):** mesmo fluxo v2 com `stamp_shift=0`; read/root/chroot-escape/superroot, manager/SSH/2222 e persistência V2 `MODE=experimental` em 2 reboots controlados (depois desativada com hook restaurado). O 16.x remove a cadeia de certificados do MITM do fluxo Ginga (Ginga/DTV não se aplica) e **outras builds/modelos 16.x seguem não validados** — não atualize para 16.0 sem alvo em `kernels.json`; detalhes em [`docs/KERNELS.md`](docs/KERNELS.md) e [`docs/PARSEJSON-UAF.md`](docs/PARSEJSON-UAF.md) §5 |
 | Persistência de root | Não persistente (por sessão/boot); root e superroot são reaplicados no startup enquanto houver sessão. Opcional V2 validada em reboot real no H536X 15.0.4.5537 (legacy), 15.3.4.2402 (runtime-config/experimental) e 3940X2 16.0.4.853 (worker de boot dedicado do port; `gx_bind_soft`/`srpatch` com `stamp_mode=classic` e `after_root` exigindo `lock=0`+`findtask=0` no bundle padrão) |
 
 ---

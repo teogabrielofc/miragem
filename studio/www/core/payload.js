@@ -89,6 +89,24 @@ export function validateDerivedTarget(target) {
   if (danceMode && danceMode !== 'inline' && danceMode !== 'helper') errors.push('dance_mode invalido (use inline ou helper)');
   if (danceMode === 'helper' && legacy) errors.push('dance_mode=helper proibido no alvo legacy 15.0.4.5537');
   if (danceMode === 'helper' && glv !== 2) errors.push('dance_mode=helper exige GhostLock v2 (ghostlock_version=2)');
+  const stampIov = target.stamp_iov;
+  if (stampIov !== undefined && typeof stampIov !== 'boolean') errors.push('stamp_iov invalido (use booleano)');
+  if (stampIov === true) {
+    if (stampMode !== 'classic') errors.push('stamp_iov exige stamp_mode=classic');
+    if (legacy || glv === 1) errors.push('stamp_iov exige GhostLock v2 fora do legacy 15.0.4.5537');
+  }
+  const stampShift = target.stamp_shift;
+  if (stampShift !== undefined && stampShift !== null) {
+    if (typeof stampShift !== 'number' || ![0, 4].includes(stampShift)) errors.push('stamp_shift invalido (use 0 ou 4)');
+    else {
+      if ((legacy || glv === 1) && stampShift !== 4) errors.push('stamp_shift!=4 proibido no alvo legacy 15.0.4');
+      if (stampShift === 0) {
+        if (stampMode !== 'classic') errors.push('stamp_shift=0 exige stamp_mode=classic');
+        if (stampIov === true) errors.push('stamp_shift=0 incompativel com stamp_iov');
+        if (legacy || glv === 1) errors.push('stamp_shift=0 exige GhostLock v2 fora do legacy 15.0.4.5537');
+      }
+    }
+  }
   if (legacy && glv === 1) {
     for (const k of PAYLOAD_V2_OFFSET_KEYS) {
       if (offsets[k] !== undefined && offsets[k] !== null && String(offsets[k]) !== 'TODO') errors.push(`campo v2 proibido no legacy 15.0.4: ${k}`);
@@ -163,6 +181,8 @@ export function targetEnvFromTarget(target) {
   if (glv === 2) lines.push(`stamp_mode=${String(target.stamp_mode || 'v2').trim().toLowerCase()}`);
   const danceMode = String(target.dance_mode ?? '').trim().toLowerCase();
   if (glv === 2 && danceMode === 'helper') lines.push('dance_mode=helper');
+  if (glv === 2 && target.stamp_iov === true) lines.push('stamp_iov=1');
+  if (glv === 2 && target.stamp_shift !== undefined && target.stamp_shift !== null) lines.push(`stamp_shift=${target.stamp_shift}`);
   lines.push(
     `model=${envClean(target.model)}`,
     `model_ids=${targetModelIdList(target).map(envClean).join(',')}`,

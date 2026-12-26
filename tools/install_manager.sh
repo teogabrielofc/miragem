@@ -124,6 +124,19 @@ if glv == 2:
     if sm not in ("classic", "v2"):
         raise SystemExit("stamp_mode invalido: %r" % sm)
     print("stamp_mode=%s" % sm)
+    if t.get("stamp_shift") is not None:
+        raw_ss = t.get("stamp_shift")
+        if isinstance(raw_ss, bool):
+            raise SystemExit("stamp_shift invalido: %r" % raw_ss)
+        try:
+            ss = int(raw_ss)
+        except Exception:
+            raise SystemExit("stamp_shift invalido: %r" % raw_ss)
+        if ss not in (0, 4):
+            raise SystemExit("stamp_shift invalido: %r" % raw_ss)
+        if ss != 4 and (sm != "classic" or t.get("stamp_iov")):
+            raise SystemExit("stamp_shift=0 exige stamp_mode=classic sem stamp_iov")
+        print("stamp_shift=%d" % ss)
 print("model=%s" % t.get("model", ""))
 print("model_ids=%s" % ",".join(str(x).strip().upper() for x in (t.get("model_ids") or [])))
 print("model_numbers=%s" % ",".join(str(x).strip().upper() for x in (t.get("model_numbers") or [])))

@@ -163,6 +163,23 @@ export function ghostlockMetadataErrors(target) {
   if (danceMode && danceMode !== 'inline' && danceMode !== 'helper') errors.push('dance_mode invalido (use inline ou helper)');
   if (danceMode === 'helper' && legacy) errors.push('dance_mode=helper proibido no alvo legacy 15.0.4.5537');
   if (danceMode === 'helper' && ver !== 2) errors.push('dance_mode=helper exige GhostLock v2 (ghostlock_version=2)');
+  if (target && target.stamp_iov !== undefined && typeof target.stamp_iov !== 'boolean') errors.push('stamp_iov invalido (use booleano)');
+  if (target && target.stamp_iov === true) {
+    if (stampMode !== 'classic') errors.push('stamp_iov exige stamp_mode=classic');
+    if (legacy || ver === 1) errors.push('stamp_iov exige GhostLock v2 fora do legacy 15.0.4.5537');
+  }
+  if (target && target.stamp_shift !== undefined && target.stamp_shift !== null) {
+    const stampShift = target.stamp_shift;
+    if (typeof stampShift !== 'number' || ![0, 4].includes(stampShift)) errors.push('stamp_shift invalido (use 0 ou 4)');
+    else {
+      if ((legacy || ver === 1) && stampShift !== 4) errors.push('stamp_shift!=4 proibido no alvo legacy 15.0.4');
+      if (stampShift === 0) {
+        if (stampMode !== 'classic') errors.push('stamp_shift=0 exige stamp_mode=classic');
+        if (target.stamp_iov === true) errors.push('stamp_shift=0 incompativel com stamp_iov');
+        if (legacy || ver === 1) errors.push('stamp_shift=0 exige GhostLock v2 fora do legacy 15.0.4.5537');
+      }
+    }
+  }
   if (legacy) {
     if (ver && ver !== 1) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
     for (const k of V2_OFFSET_KEYS) {
@@ -320,15 +337,16 @@ export function matchTargets(meta, kernelsDoc) {
     checks.push({ name: 'arch', expected: target.arch, actual: meta.arch || '?', ok: !!(meta.arch && target.arch && String(meta.arch) === String(target.arch) && (!uname || uname.includes('arm') || meta.arch.startsWith('arm') || meta.arch === 'aarch64')) });
     const osBaseOk = !!(reportedOs && (reportedOs === tp.base || reportedOs.startsWith(tp.base + '.') || reportedOs.startsWith(tp.base)));
     checks.push({ name: 'os', expected: target.os, actual: reportedOs || '?', ok: osBaseOk });
-    const buildOk = !!(
-      (swBuild && tp.buildCode && swBuild === tp.buildCode) ||
-      (buildInfo && (buildInfo.includes(target.build) || (tSuffix && buildInfo.includes(tSuffix)))) ||
-      (!swBuild && !buildInfo && tSuffix && reportedOs.endsWith('.' + tSuffix))
-    );
+    const fullBuildMatch = !!(target.build && buildInfo && buildInfo.includes(target.build));
+    const suffixCollision = !!(tSuffix && targets.some((t) => t !== target && targetBuildSuffix(t) === tSuffix && t.build !== target.build));
+    const buildOk = buildInfo
+      ? (fullBuildMatch || (!suffixCollision && !!tSuffix && buildInfo.includes(tSuffix)))
+      : !!((swBuild && tp.buildCode && swBuild === tp.buildCode) ||
+           (!swBuild && tSuffix && reportedOs.endsWith('.' + tSuffix)));
     checks.push({ name: 'build', expected: target.build, actual: buildInfo || swBuild || '?', ok: buildOk });
-    if (tSuffix && buildInfo && !buildInfo.includes(tSuffix) && !(swBuild && swBuild === tp.buildCode)) {
+    if (buildInfo && !buildOk) {
       const c = checks.find((x) => x.name === 'build');
-      if (c) { c.ok = false; c.note = `sufixo esperado ${tSuffix}`; }
+      if (c) c.note = suffixCollision ? `build completo esperado ${target.build}` : `build/sufixo esperado ${target.build}`;
     }
     const tNums = targetModelNumbers(target);
     const tNames = targetModelNames(target);

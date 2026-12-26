@@ -3511,6 +3511,7 @@ function newInstallerState() as Object
         kernelTarget: invalid,
         waitTicks: 0,
         timeoutTicks: 0,
+        quietTicks: 0,
         fallbackMsg: "",
         kernelText: "",
         deviceInfo: "",
@@ -4430,8 +4431,8 @@ sub dynProbeClassLayout(st as Object, domain as LongInteger, found as LongIntege
     ' nome em +8 (little-endian): confirma roString; big-endian so le se cair na mesma pagina 4K conhecida
     namep = dynU32(h.GetSignedLong(2))
     nameS = ""
-    ' libBrightScript pode cruzar o limite de 1 MB (ex.: 3930BR 15.3.4:
-    ' classe em 0x43908b00 e nome em 0x438f1b5c); usar janela de 16 MB.
+    ' libBrightScript pode cruzar o limite de 1 MB (ex.: classe em 0x43908b00
+    ' e nome em 0x438f1b5c); usar janela de 16 MB.
     region = page and &hff000000
     if namep > 4096 and namep >= region and namep < region + 16777216 then
         rn = dynFakeRead(st, domain, namep)
@@ -5169,6 +5170,12 @@ function targetEnvText(kt as Object) as String
         dm = LCase(TrimStr(getStr(kt, "dance_mode")))
         if dm <> "" and dm <> "inline" and dm <> "helper" then return ""
         if dm = "helper" then lines.Push("dance_mode=helper")
+        if sm = "classic" and kt.DoesExist("stamp_iov") and kt["stamp_iov"] = true then
+            lines.Push("stamp_iov=1")
+        end if
+        if kt.DoesExist("stamp_shift") then
+            lines.Push("stamp_shift=" + Str(kt["stamp_shift"]).Trim())
+        end if
     else
         dm = LCase(TrimStr(getStr(kt, "dance_mode")))
         if dm <> "" and dm <> "inline" then return ""
@@ -5294,6 +5301,12 @@ function isV2GhostlockTarget(kt as Object) as Boolean
     if sm <> "" and sm <> "classic" and sm <> "v2" then return false
     dm = LCase(TrimStr(getStr(kt, "dance_mode")))
     if dm <> "" and dm <> "inline" and dm <> "helper" then return false
+    if kt.DoesExist("stamp_shift") then
+        ss = Str(kt["stamp_shift"]).Trim()
+        if ss <> "0" and ss <> "4" then return false
+        if ss = "0" and sm <> "classic" then return false
+        if ss = "0" and kt.DoesExist("stamp_iov") and kt["stamp_iov"] = true then return false
+    end if
     return true
 end function
 
@@ -5606,6 +5619,13 @@ sub startParseJsonInstall()
     applySysGot()
     runValCmd(gcmd)
     restoreGot(true)
+    ' AEH 16.0.4 (stamp_shift=0): o GhostLock staged roda ~25-35s e e' sensivel
+    ' a forks/execs concorrentes do app (poll via Val/system a cada 0.8s
+    ' perturbava o timing e causava reboot). Mantem uma janela quieta antes
+    ' de voltar a ler after.log; os demais alvos mantem o poll original.
+    if kt <> invalid and kt.DoesExist("stamp_shift") and getInt(kt, "stamp_shift") = 0 then
+        m.installer.quietTicks = 100
+    end if
     instLogLine("GhostLock lancado; aguardando rootagent + after_root.sh...")
     m.installer.phase = "wait_root"
     m.installer.waitTicks = 0
@@ -5615,6 +5635,10 @@ sub startParseJsonInstall()
 end sub
 
 sub installerWaitTick()
+    if m.installer.quietTicks > 0 then
+        m.installer.quietTicks = m.installer.quietTicks - 1
+        return
+    end if
     m.installer.waitTicks = m.installer.waitTicks + 1
     if m.installer.waitTicks < 2 then return
     m.installer.waitTicks = 0

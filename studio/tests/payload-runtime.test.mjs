@@ -52,9 +52,26 @@ test('payload: validacao bloqueia TODO/ausente/faixa/arch/grsec incoerente', () 
   const noModelIds = newTarget(); delete noModelIds.model_ids; cases.push(noModelIds);
   const genericModelIds = newTarget(); genericModelIds.model_ids = ['GENERIC']; cases.push(genericModelIds);
   const unaligned = newTarget(); unaligned.offsets.ghost_buf = '0x8088aa2d'; cases.push(unaligned);
+  const badIov = newTarget(); badIov.stamp_iov = true; cases.push(badIov); // v2 exige classic
+  const badShift = newTarget(); badShift.stamp_shift = 8; cases.push(badShift);
+  const badShiftType = newTarget(); badShiftType.stamp_shift = '0'; cases.push(badShiftType);
+  const badShiftV2 = newTarget(); badShiftV2.stamp_mode = 'v2'; badShiftV2.stamp_shift = 0; cases.push(badShiftV2);
+  const badShiftLegacy = legacyTarget(); badShiftLegacy.stamp_shift = 0; cases.push(badShiftLegacy);
+  const badShiftIov = newTarget(); badShiftIov.stamp_mode = 'classic'; badShiftIov.stamp_iov = true; badShiftIov.stamp_shift = 0; cases.push(badShiftIov);
+  const badIovType = newTarget(); badIovType.stamp_iov = '1'; cases.push(badIovType);
+  const legacyIov = legacyTarget(); legacyIov.stamp_iov = true; cases.push(legacyIov);
   for (const x of cases) { const v = validateDerivedTarget(x); assert.equal(v.ok, false, JSON.stringify(x).slice(0, 140)); assert.ok(v.missing.length > 0 || v.errors.length > 0); }
   assert.throws(() => targetEnvFromTarget(a), /incompleto|invalido/);
   assert.throws(() => buildPatchedAppZip({ baseZipBytes: BASE_ZIP, target: a, kernelsDoc: KERNELS }), /incompleto|invalido/);
+  const tIov = JSON.parse(JSON.stringify(KERNELS.targets.find((x) => x.id === '3940x2-16.0.4.853')));
+  tIov.stamp_iov = true;
+  assert.equal(validateDerivedTarget(tIov).ok, true);
+  assert.match(targetEnvFromTarget(tIov), /^stamp_iov=1$/m);
+  const t3930Aeh = JSON.parse(JSON.stringify(KERNELS.targets.find((x) => x.id === '3930br-16.0.4.853')));
+  assert.equal(validateDerivedTarget(t3930Aeh).ok, true);
+  assert.match(targetEnvFromTarget(t3930Aeh), /^stamp_mode=classic$/m);
+  assert.match(targetEnvFromTarget(t3930Aeh), /^stamp_shift=0$/m);
+  assert.equal(/^stamp_iov=/m.test(targetEnvFromTarget(t3930Aeh)), false);
   const leg = legacyTarget();
   const lv = validateDerivedTarget(leg);
   assert.equal(lv.ok, true, lv.reason);
@@ -88,12 +105,14 @@ test('payload: target.env runtime completo e parser JS; kernelsDoc prepend/subst
   for (const k of ['ghost_buf', 'init_task', 'init_fs', 'init_nsproxy', 'panic_on_oops']) {
     assert.equal(lp.offsets[k], undefined, 'legacy sem ' + k);
   }
-  // default/latest do kernels.json = 15.3.4 e os tres alvos presentes
+  // default/latest do kernels.json = 15.3.4 e os quatro alvos presentes
   assert.equal(KERNELS.default_target, 'h536x-15.3.4.2402');
-  assert.deepEqual(KERNELS.targets.map((x) => x.id), ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853']);
+  assert.deepEqual(KERNELS.targets.map((x) => x.id), ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853', '3930br-16.0.4.853']);
   assert.equal(KERNELS.targets[0].ghostlock_version, 1);
   assert.equal(KERNELS.targets[1].ghostlock_version, 2);
   assert.equal(KERNELS.targets[2].ghostlock_version, 2);
+  assert.equal(KERNELS.targets[3].ghostlock_version, 2);
+  assert.equal(KERNELS.targets[3].stamp_shift, 0);
   assert.equal(p.flags.harden_ptrace, '0x60');
   assert.equal(p.flags.grsec_lock, t.superroot.flags.grsec_lock);
   assert.deepEqual(p.apply, t.superroot.apply);
@@ -285,6 +304,11 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.ok(brs.includes('m.appVersion = "1.2.11"')); assert.ok(brs.includes('autoApplyRoot')); assert.ok(brs.includes('startParseJsonInstall()'));
   assert.ok(brs.includes('targetGhostlockOk')); assert.ok(brs.includes('isV2GhostlockTarget')); assert.ok(brs.includes('hasAnyV2Offset'));
   assert.ok(brs.includes('lines.Push("stamp_mode=" + sm)'), 'targetEnvText grava stamp_mode explicito');
+  assert.ok(brs.includes('lines.Push("stamp_iov=1")'), 'targetEnvText grava stamp_iov para classic iovstack');
+  assert.ok(brs.includes('lines.Push("stamp_shift="'), 'targetEnvText grava stamp_shift');
+  assert.ok(brs.includes('quietTicks'), 'instalador tem janela quieta para AEH stamp_shift=0');
+  assert.ok(brs.includes('m.installer.quietTicks = 100'), 'quietTicks=100 no GhostLock AEH');
+  assert.ok(hdr.includes('stamp_iov')); assert.ok(gxb.includes('CFG.stamp_iov') && srp.includes('CFG.stamp_iov'));
   assert.ok(brs.includes('ghostlock_version='));
   assert.ok(brs.includes('function targetEnvText(kt as Object) as String'));
   assert.ok(brs.includes('if ver = 2 then keys.Push("ghost_buf")'), 'targetEnvText so inclui os 5 campos v2 no alvo v2');
@@ -297,7 +321,7 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.ok(z['bin/gx_bind_soft'] && z['bin/srpatch'] && z['bin/sroot_tool'] && z['bin/target.env'] && z['bin/target.json']);
   {
     const { md5: md5fn } = await import('../www/core/bytes.js');
-    const REVS = { gx_bind_soft: '2026-12-25-helper-dances', srpatch: '2026-12-24-classic-spin+diag1' };
+    const REVS = { gx_bind_soft: '2026-12-26-helper-dances+3930br', srpatch: '2026-12-24-classic-spin+diag1' };
     for (const name of ['gx_bind_soft', 'srpatch']) {
       const onDisk = fs.readFileSync(path.join(STUDIO_DIR, '..', 'apps', 'miragem-roku', 'bin', name));
       assert.equal(md5fn(z['bin/' + name]), md5fn(onDisk), 'ZIP embutido sincronizado com bin/' + name);
@@ -305,7 +329,9 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
     }
     assert.ok(Buffer.from(z['bin/srpatch']).includes(Buffer.from('musl')), 'srpatch musl no ZIP');
   }
-  assert.ok(z['bin/kernels.json'] && z['data/targets/h536x-15.0.4.5537.env'] && z['data/targets/h536x-15.3.4.2402.env'] && z['data/targets/3940x2-16.0.4.853.env'] && z['data/targets/3940x2-16.0.4.853.json']);
+  assert.ok(z['bin/kernels.json'] && z['data/targets/h536x-15.0.4.5537.env'] && z['data/targets/h536x-15.3.4.2402.env'] && z['data/targets/3940x2-16.0.4.853.env'] && z['data/targets/3940x2-16.0.4.853.json'] && z['data/targets/3930br-16.0.4.853.env'] && z['data/targets/3930br-16.0.4.853.json']);
+  assert.equal(z['data/targets/3930br-15.3.4.2402.env'], undefined);
+  assert.equal(z['data/targets/3930br-15.3.4.2402.json'], undefined);
   assert.ok(dec.decode(z['bin/kernels.json']).includes('"model_ids"'));
   assert.ok(dec.decode(z['targets.json']).includes('"model_ids"'));
   const envTxt = dec.decode(z['bin/target.env']);
@@ -319,6 +345,10 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.equal(/^stamp_mode=/m.test(legTxt), false);
   const t3940Txt = dec.decode(z['data/targets/3940x2-16.0.4.853.env']);
   assert.ok(t3940Txt.includes('id=3940x2-16.0.4.853') && t3940Txt.includes('stamp_mode=classic'));
+  assert.equal(/^stamp_iov=/m.test(t3940Txt), false);
+  const t3930AehTxt = dec.decode(z['data/targets/3930br-16.0.4.853.env']);
+  assert.ok(t3930AehTxt.includes('id=3930br-16.0.4.853') && t3930AehTxt.includes('stamp_mode=classic') && t3930AehTxt.includes('stamp_shift=0'));
+  assert.equal(/^stamp_iov=/m.test(t3930AehTxt), false);
   const binAfter = dec.decode(z['bin/after_root.sh']);
   assert.ok(binAfter.includes('step grsec_lock --no-prim --allow-lock'));
   assert.equal(/step grsec_lock --allow-lock/.test(binAfter), false);

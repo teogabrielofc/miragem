@@ -547,6 +547,45 @@ class KernelAnalyzer:
     def va_off(self, va):
         return va - self.base
 
+    def page_offset(self):
+        return self.base & ~0x0fffffff
+
+    def is_kaddr(self, a):
+        return isinstance(a, int) and not isinstance(a, bool) and self.page_offset() <= a < 0xfff00000
+
+    def find_task_context(self, insns):
+        """Localiza task = current_thread_info()->task (offset +0xc).
+
+        Aceita chamada a current_thread_info (builds antigos) ou o padrao
+        inline `bfc rX, #0, #N` (stack mask) seguido de `ldr rY, [rX, #0xc]`.
+        Retorna (idx_ldr_task, registrador_task, shift_thread_size|None).
+        """
+        cti = self.syms.get("current_thread_info")
+        if cti:
+            for idx, ins in enumerate(insns):
+                if ins.mnemonic.startswith("bl") and self.branch_targets(ins) == cti:
+                    for j in range(idx + 1, min(idx + 12, len(insns))):
+                        in2 = insns[j]
+                        if in2.mnemonic.startswith("ldr"):
+                            m = self.mem(in2)
+                            if m and m[1] == 0xc:
+                                return j, in2.reg_name(in2.operands[0].reg), None
+        for idx, ins in enumerate(insns):
+            if not ins.mnemonic.startswith("bfc"):
+                continue
+            mm = re.match(r"(r\d+),\s*#0,\s*#(0x[0-9a-fA-F]+|\d+)", ins.op_str)
+            if not mm:
+                continue
+            reg = mm.group(1)
+            shift = int(mm.group(2), 0)
+            for j in range(idx + 1, min(idx + 10, len(insns))):
+                in2 = insns[j]
+                if in2.mnemonic.startswith("ldr"):
+                    m = self.mem(in2)
+                    if m and m[0] == reg and m[1] == 0xc:
+                        return j, in2.reg_name(in2.operands[0].reg), shift
+        return None, None, None
+
     def cstr(self, va):
         o = self.va_off(va)
         if o < 0 or o >= len(self.raw):
@@ -711,13 +750,14 @@ class KernelAnalyzer:
             grsec_lock = next((e["data"] for e in entries if e["name"] == "grsec_lock"), None)
             if grsec_lock is None:
                 raise ValueError("grsec_lock ausente na tabela")
+            left_enabled = [x for x in LEFT_ENABLED if x in flags]
             superroot = {
                 "method": "ghostlock-u32-write",
                 "grsec_block": grsec_block,
                 "grsec_lock": grsec_lock,
                 "apply": list(APPLY_FLAGS),
                 "flags": flags,
-                "left_enabled": list(LEFT_ENABLED),
+                "left_enabled": left_enabled if flags else list(LEFT_ENABLED),
                 "verified": [],
                 "lock_optional": False,
                 "note": ("derivado estaticamente da ctl_table grsecurity @0x%x (child @0x%x, "
@@ -790,21 +830,29 @@ class KernelAnalyzer:
             if percpu is None or idx_ins is None:
                 raise ValueError("literal __per_cpu_offset/ldr indexado ausente em init_idle")
             iddest = insns[idx_ins].reg_name(insns[idx_ins].operands[0].reg)
-            for k in range(idx_ins + 1, min(idx_ins + 20, len(insns))):
+            # O compilador pode carregar o literal de runqueues antes ou depois do
+            # ldr indexado de __per_cpu_offset; procurar em toda a init_idle.
+            for k in range(0, min(len(insns), 64)):
                 ins = insns[k]
-                if ins.mnemonic.startswith("ldr"):
-                    lit = self.lit(ins)
-                    if lit and _cred_literal_ok(lit):
-                        dest = ins.reg_name(ins.operands[0].reg) if ins.operands and ins.operands[0].type == 1 else None
-                        for j in range(k + 1, min(k + 10, len(insns))):
-                            in2 = insns[j]
-                            if in2.mnemonic.startswith("add"):
-                                regs_ = [in2.reg_name(op.reg) for op in in2.operands if op.type == 1]
-                                if regs_ and regs_[0] == dest and iddest in regs_[1:]:
-                                    runq, runq_reg = lit, dest
-                                    break
-                    if runq:
-                        break
+                if not ins.mnemonic.startswith("ldr"):
+                    continue
+                lit = self.lit(ins)
+                if not (lit and _cred_literal_ok(lit)):
+                    continue
+                dest = ins.reg_name(ins.operands[0].reg) if ins.operands and ins.operands[0].type == 1 else None
+                if not dest:
+                    continue
+                for j in range(max(0, k - 12), min(k + 16, len(insns))):
+                    if j == k:
+                        continue
+                    in2 = insns[j]
+                    if in2.mnemonic.startswith("add"):
+                        regs_ = [in2.reg_name(op.reg) for op in in2.operands if op.type == 1]
+                        if regs_ and regs_[0] == dest and iddest in regs_[1:]:
+                            runq, runq_reg = lit, dest
+                            break
+                if runq:
+                    break
             if percpu is None or runq is None:
                 raise ValueError("literais __per_cpu_offset/runqueues nao identificados")
             offsets["__per_cpu_offset"] = percpu
@@ -844,30 +892,48 @@ class KernelAnalyzer:
         # task_real_cred / task_cred via commit_creds
         try:
             insns = self.disasm("commit_creds", 0x260)
-            cti = self.syms.get("current_thread_info")
-            taskreg = None
-            for idx, ins in enumerate(insns):
-                if ins.mnemonic.startswith("bl") and self.branch_targets(ins) == cti:
-                    for j in range(idx + 1, min(idx + 10, len(insns))):
-                        in2 = insns[j]
-                        if in2.mnemonic.startswith("ldr"):
-                            for op in in2.operands:
-                                if op.type == 3 and op.mem.disp == 0xc:
-                                    taskreg = in2.reg_name(in2.operands[0].reg)
-                                    break
-                        if taskreg:
-                            break
-                if taskreg:
-                    break
+            idx0, taskreg, _ = self.find_task_context(insns)
             if not taskreg:
                 raise ValueError("taskreg (current_thread_info()->task +0xc) nao encontrado")
-            stores = {}
+            # rastreia o novo cred (arg r0) ate os stores em task->real_cred/cred;
+            # ignora stores de outros valores (ex.: task+0x290 = 0)
+            cred_regs = {"r0"}
+            cred_stack = set()
+            cred_offs = []
             for ins in insns:
-                if ins.mnemonic.startswith("str"):
+                ops = ins.operands
+                if ins.mnemonic.startswith("mov") and len(ops) == 2 and ops[0].type == 1 and ops[1].type == 1:
+                    dst = ins.reg_name(ops[0].reg)
+                    src = ins.reg_name(ops[1].reg)
+                    if src in cred_regs:
+                        cred_regs.add(dst)
+                    else:
+                        cred_regs.discard(dst)
+                elif ins.mnemonic.startswith("ldr") and len(ops) >= 2 and ops[0].type == 1:
                     m = self.mem(ins)
-                    if m and m[0] == taskreg:
-                        src = ins.reg_name(ins.operands[0].reg) if ins.operands[0].type == 1 else None
-                        stores.setdefault(src, []).append(m[1])
+                    dst = ins.reg_name(ops[0].reg)
+                    if m and m[0] == "sp" and m[1] in cred_stack:
+                        cred_regs.add(dst)
+                    else:
+                        cred_regs.discard(dst)
+                elif ins.mnemonic.startswith("str") and len(ops) >= 2 and ops[0].type == 1:
+                    m = self.mem(ins)
+                    src = ins.reg_name(ops[0].reg)
+                    if m and m[0] == "sp" and src in cred_regs:
+                        cred_stack.add(m[1])
+                    elif m and m[0] == taskreg and src in cred_regs and 0x200 < m[1] < 0x900:
+                        cred_offs.append(m[1])
+            cred_offs = sorted(set(cred_offs))
+            stores = {}
+            if len(cred_offs) == 2:
+                stores["newcred"] = cred_offs
+            else:
+                for ins in insns:
+                    if ins.mnemonic.startswith("str"):
+                        m = self.mem(ins)
+                        if m and m[0] == taskreg:
+                            src = ins.reg_name(ins.operands[0].reg) if ins.operands[0].type == 1 else None
+                            stores.setdefault(src, []).append(m[1])
             credpair = None
             for src, offs in stores.items():
                 if len(offs) == 2 and abs(offs[0] - offs[1]) > 4 and 0x200 < min(offs) and max(offs) < 0x900:
@@ -955,7 +1021,7 @@ class KernelAnalyzer:
                                 fs = v
                             else:
                                 ns = v
-                if isinstance(fs, int) and self.base <= fs < 0xfff00000 and isinstance(ns, int) and self.base <= ns < 0xfff00000:
+                if self.is_kaddr(fs) and self.is_kaddr(ns):
                     good.append((b, fs, ns))
             if len(good) != 1:
                 raise ValueError("candidatos init_task=%s" % [hex(x[0]) for x in good])
@@ -976,7 +1042,16 @@ class KernelAnalyzer:
         # ghost_buf: buffer estatico de 20 bytes zerado/copiado por write_CMA_threshold_proc
         try:
             if "write_CMA_threshold_proc" not in self.syms:
-                raise ValueError("simbolo write_CMA_threshold_proc ausente")
+                details["stamp_mode_hint"] = "classic (write_CMA_threshold_proc ausente no kallsyms; /proc/CMA_threshold provavelmente ausente)"
+                ic_ph = offsets.get("init_cred")
+                gb = (ic_ph - 8) & ~3 if isinstance(ic_ph, int) and ic_ph >= 0x1000 else None
+                if gb is None or gb < self.base or gb >= 0xfff00000:
+                    raise ValueError("simbolo write_CMA_threshold_proc ausente")
+                offsets["ghost_buf"] = gb
+                evidence["ghost_buf"] = (
+                    "placeholder alinhado @0x%x (init_cred-8; write_CMA_threshold_proc ausente; "
+                    "nao escrito no modo classic)" % gb)
+                raise StopIteration
             memzero = self.syms.get("__memzero") or self.syms.get("memset")
             insns = self.disasm("write_CMA_threshold_proc", 0x400)
             gb = None
@@ -1011,6 +1086,8 @@ class KernelAnalyzer:
             offsets["ghost_buf"] = gb
             evidence["ghost_buf"] = (
                 "write_CMA_threshold_proc: buffer estatico de 20 bytes (__memzero(...,0x14)) @0x%x" % gb)
+        except StopIteration:
+            pass
         except Exception as e:
             mark_todo("ghost_buf", e, "literal em write_CMA_threshold_proc + __memzero 0x14")
 
@@ -1051,23 +1128,7 @@ class KernelAnalyzer:
         # current_chrooted -> cadeia task->nsproxy->mnt_ns->root, fs_root
         try:
             insns = self.disasm("current_chrooted", 0x1a0)
-            cti = self.syms.get("current_thread_info")
-            ti_reg = None
-            idx0 = None
-            for idx, ins in enumerate(insns):
-                if ins.mnemonic.startswith("bl") and self.branch_targets(ins) == cti:
-                    for j in range(idx + 1, min(idx + 14, len(insns))):
-                        in2 = insns[j]
-                        if in2.mnemonic.startswith("ldr"):
-                            for op in in2.operands:
-                                if op.type == 3 and op.mem.disp == 0xc and in2.reg_name(op.mem.base) == "r0":
-                                    ti_reg = in2.reg_name(in2.operands[0].reg)
-                                    idx0 = j
-                                    break
-                        if ti_reg:
-                            break
-                if ti_reg:
-                    break
+            idx0, ti_reg, _ = self.find_task_context(insns)
             if not ti_reg:
                 raise ValueError("task nao localizado em current_chrooted")
             reg = ti_reg
@@ -1112,6 +1173,8 @@ class KernelAnalyzer:
                     m = self.mem(in2)
                     if m and m[0] == fsreg and 0 < m[1] < 0x80:
                         fs_offs.append(m[1])
+                        if in2.mnemonic.startswith("ldrd"):
+                            fs_offs.append(m[1] + 4)
             pair = [(x, y) for x in fs_offs for y in fs_offs if y == x + 4]
             if not pair:
                 raise ValueError("par fs->root nao encontrado: %s" % fs_offs)
@@ -1125,8 +1188,9 @@ class KernelAnalyzer:
             if "fs_root" not in offsets:
                 mark_todo("fs_root", e, "par de loads fs->root em current_chrooted")
 
-        # thread_size via current_thread_info
+        # thread_size via current_thread_info (chamada ou inline bfc stack mask)
         try:
+            shift = None
             insns = self.disasm("current_thread_info", 0x100)
             sh_lsr = set()
             sh_lsl = set()
@@ -1141,14 +1205,24 @@ class KernelAnalyzer:
                     if ins.mnemonic.startswith("lsl"):
                         sh_lsl.add(n)
             both = sh_lsr & sh_lsl
-            if len(both) != 1:
+            if len(both) == 1:
+                shift = both.pop()
+                ev = "current_thread_info mascara stack com lsr/lsl #%d => THREAD_SIZE=0x%x" % (shift, 1 << shift)
+            else:
+                for fname in ("commit_creds", "current_chrooted"):
+                    fi = self.disasm(fname, 0x1a0)
+                    _, _, sh = self.find_task_context(fi)
+                    if sh:
+                        shift = sh
+                        ev = ("%s: current_thread_info inline (bfc #0,#0x%x) => THREAD_SIZE=0x%x" % (
+                            fname, sh, 1 << sh))
+                        break
+            if shift is None:
                 raise ValueError("shifts current_thread_info=%s/%s" % (sh_lsr, sh_lsl))
-            shift = both.pop()
             offsets["thread_size"] = 1 << shift
-            evidence["thread_size"] = (
-                "current_thread_info mascara stack com lsr/lsl #%d => THREAD_SIZE=0x%x" % (shift, 1 << shift))
+            evidence["thread_size"] = ev
         except Exception as e:
-            mark_todo("thread_size", e, "shifts lsr/lsl em current_thread_info")
+            mark_todo("thread_size", e, "shifts lsr/lsl em current_thread_info ou bfc inline")
 
         # page_offset / task_size
         try:
@@ -1158,12 +1232,22 @@ class KernelAnalyzer:
                 "base da imagem 0x%x arredondada a 16MiB (ARM PAGE_OFFSET; consiste com _stext 0x%x)" % (
                     self.base, offsets.get("_stext", 0)))
             lits = []
+            try:
+                from capstone.arm import ARM_OP_IMM
+            except Exception:
+                ARM_OP_IMM = None
             for ins in self.disasm("arch_get_unmapped_area", 0x300):
                 l = self.lit(ins)
                 if l and page_offset - 0x08000000 <= l < page_offset:
                     lits.append(l)
+                if ARM_OP_IMM is not None:
+                    for op in ins.operands:
+                        if op.type == ARM_OP_IMM:
+                            v = op.imm & 0xffffffff
+                            if page_offset - 0x08000000 <= v < page_offset:
+                                lits.append(v)
             if not lits:
-                raise ValueError("literal de TASK_SIZE nao encontrado em arch_get_unmapped_area")
+                raise ValueError("literal/imediato de TASK_SIZE nao encontrado em arch_get_unmapped_area")
             task_size = collections.Counter(lits).most_common(1)[0][0]
             offsets["task_size"] = task_size
             evidence["task_size"] = (
@@ -1255,6 +1339,65 @@ def analyze_raw_kernel(raw, origin="kernel", log=print, base_hint=None, live_sym
 # deteccao/validacao/extracao de containers (uImage, AImage, tar, squashfs)
 # ---------------------------------------------------------------------------
 UIMAGE_MAGIC = b"\x27\x05\x19\x56"
+FDT_MAGIC = b"\xd0\x0d\xfe\xed"
+
+
+def parse_fit_image(blob):
+    """Extrai kernel comprimido de um FIT/FDT (Roku AImage kind 0x18 em 15.3.4+).
+
+    O payload comeca com FDT (magic 0xd00dfeed, big-endian) e contem um membro
+    gzip (ou xz) com o kernel cru; nao e um uImage classico.
+    """
+    if len(blob) < 40 or blob[:4] != FDT_MAGIC:
+        raise ValueError("magic FDT/FIT ausente")
+    total = struct.unpack_from(">I", blob, 4)[0]
+    if total < 40 or total > len(blob):
+        raise ValueError("FDT totalsize invalido (0x%x > %d)" % (total, len(blob)))
+    fit = blob[:total]
+    raw = None
+    comp_name = None
+    off = -1
+    consumed = 0
+    gz_off = fit.find(b"\x1f\x8b\x08")
+    if gz_off >= 0:
+        try:
+            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            raw = d.decompress(fit[gz_off:]) + d.flush()
+            comp_name = "gzip"
+            off = gz_off
+            consumed = len(fit) - gz_off - len(d.unused_data)
+        except Exception:
+            raw = None
+            off = -1
+    if raw is None:
+        for magic, cname, wbits in ((b"\xfd7zXZ\x00", "xz", None), (b"\x5d\x00\x00", "lzma", lzma.FORMAT_ALONE)):
+            p = fit.find(magic)
+            if p < 0:
+                continue
+            try:
+                if magic.startswith(b"\xfd7zXZ"):
+                    raw = lzma.decompress(fit[p:])
+                else:
+                    raw = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE).decompress(fit[p:])
+                comp_name = cname
+                off = p
+                consumed = len(fit) - p
+                break
+            except Exception:
+                raw = None
+    if raw is None or len(raw) < 1024 * 1024:
+        raise ValueError("kernel comprimido (gzip/xz) nao encontrado no FIT/FDT")
+    return {
+        "format": "FIT/FDT",
+        "fdt_size": total,
+        "compression": comp_name,
+        "compressed_offset": "0x%x" % off,
+        "compressed_size": consumed,
+        "compressed_sha256": sha256(fit[off:off + consumed]),
+        "raw_size": len(raw),
+        "raw_kernel": raw,
+    }
+
 
 
 def parse_uimage(blob):
@@ -1391,19 +1534,34 @@ def parse_aimage(data, source="aimage", role=None, context=None, log=print, live
         sec["payload_sha256"] = sha256(payload)
         sec["payload_md5"] = md5(payload)
         report["sections"].append(sec)
-        if kind == 24 or payload[:4] == UIMAGE_MAGIC:
-            try:
-                ui = parse_uimage(payload)
-                raw = ui.pop("raw_kernel")
-                sec["uimage"] = ui
-                verdict = analyze_kernel_blob(raw, origin="%s section%d kind=0x18" % (source, idx),
-                                              role=role, container="Roku AImage/uImage", log=log,
-                                              live_syms=live_syms)
-                verdict["aimage_metadata"] = report.get("metadata", {})
-                report["kernels"].append(verdict)
-            except Exception as e:
-                report["warnings"].append("secao %d kind=0x%x candidata a kernel rejeitada: %s" % (idx, kind, e))
-                sec["kernel_error"] = str(e)
+        if kind == 24 or payload[:4] in (UIMAGE_MAGIC, FDT_MAGIC):
+            if payload[:4] == FDT_MAGIC:
+                try:
+                    fit = parse_fit_image(payload)
+                    raw = fit.pop("raw_kernel")
+                    sec["fit"] = fit
+                    verdict = analyze_kernel_blob(raw, origin="%s section%d kind=0x18" % (source, idx),
+                                                  role=role, container="Roku AImage/FIT+FDT",
+                                                  log=log, live_syms=live_syms)
+                    verdict["aimage_metadata"] = report.get("metadata", {})
+                    verdict["fit"] = fit
+                    report["kernels"].append(verdict)
+                except Exception as e:
+                    report["warnings"].append("secao %d kind=0x%x FIT/FDT rejeitada: %s" % (idx, kind, e))
+                    sec["kernel_error"] = str(e)
+            else:
+                try:
+                    ui = parse_uimage(payload)
+                    raw = ui.pop("raw_kernel")
+                    sec["uimage"] = ui
+                    verdict = analyze_kernel_blob(raw, origin="%s section%d kind=0x18" % (source, idx),
+                                                  role=role, container="Roku AImage/uImage", log=log,
+                                                  live_syms=live_syms)
+                    verdict["aimage_metadata"] = report.get("metadata", {})
+                    report["kernels"].append(verdict)
+                except Exception as e:
+                    report["warnings"].append("secao %d kind=0x%x candidata a kernel rejeitada: %s" % (idx, kind, e))
+                    sec["kernel_error"] = str(e)
         off += length
         idx += 1
     report["parsed_end"] = "0x%x" % off
@@ -1469,6 +1627,18 @@ def analyze_blob_recursive(data, origin="blob", role=None, context=None, log=pri
         return {"source": origin, "format": "limite de recursao", "kernels": [], "warnings": []}
     if len(data) >= 16 and data[8:16] == b"imgARMcC":
         return parse_aimage(data, source=origin, role=role, log=log, live_syms=live_syms)
+    if data[:4] == FDT_MAGIC:
+        rep = {"source": origin, "format": "FIT/FDT", "sections": [], "kernels": [], "warnings": []}
+        try:
+            fit = parse_fit_image(data)
+            raw = fit.pop("raw_kernel")
+            v = analyze_kernel_blob(raw, origin=origin, role=role, container="FIT/FDT",
+                                    log=log, live_syms=live_syms)
+            v["fit"] = fit
+            rep["kernels"].append(v)
+        except Exception as e:
+            rep["warnings"].append("FIT/FDT rejeitado: %s" % e)
+        return rep
     if data[:4] == UIMAGE_MAGIC:
         rep = {"source": origin, "format": "uImage", "sections": [], "kernels": [], "warnings": []}
         try:
@@ -1849,7 +2019,7 @@ def inspect_local_file(path, outdir, log=print):
     with open(path, "rb") as f:
         head = f.read(4096)
     # update.roku criptografado (sem assinatura clara reconhecida)
-    known_magic = (head[8:16] == b"imgARMcC" or head[:4] in (b"\x7fELF", UIMAGE_MAGIC) or
+    known_magic = (head[8:16] == b"imgARMcC" or head[:4] in (b"\x7fELF", UIMAGE_MAGIC, FDT_MAGIC) or
                    head[:2] == b"\x1f\x8b" or head[:4] in (b"hsqs", b"UBI#") or
                    head[:6] == b"\xfd7zXZ\x00" or head[:1] == b"\x5d" or
                    head[:4] == b"\x01\x90\x8f\xe2" or _looks_like_tar(head))
@@ -2004,24 +2174,36 @@ def scan_mtd_kernel(c, summary, outdir, names, chunk_size=4 * 1024 * 1024,
                     info["sections"].append(sec)
                     if kind == 24:
                         plen = length - start
-                        log("[mtd ] %s secao %d kind=0x18 uImage em 0x%x (%d B); READCHUNK kernel..." % (
+                        log("[mtd ] %s secao %d kind=0x18 FIT/uImage em 0x%x (%d B); READCHUNK kernel..." % (
                             name, idx, off + start, plen))
                         payload = _read_u501_chunks(c, path, off + start, plen, chunk_size)
                         bytes_read += len(payload)
                         sec["payload_sha256"] = sha256(payload)
                         try:
-                            ui = parse_uimage(payload)
-                            raw = ui.pop("raw_kernel")
                             ls = live_syms if info.get("role") == "main" else None
-                            v = analyze_kernel_blob(raw, origin="%s:%s+0x%x" % (path, name, off + start),
-                                                    role=info["role"], container="MTD AImage/uImage",
-                                                    uimage_info=ui, log=log, live_syms=ls)
-                            v["partition"] = name
-                            info["kernels"].append(v)
-                            log("[mtd ] kernel uImage OK: compressed=%s raw=%d sha256=%s" % (
-                                ui.get("compression"), len(raw), v.get("raw_kernel_sha256", "")[:16]))
+                            if payload[:4] == FDT_MAGIC:
+                                fit = parse_fit_image(payload)
+                                raw = fit.pop("raw_kernel")
+                                sec["fit"] = fit
+                                v = analyze_kernel_blob(raw, origin="%s:%s+0x%x" % (path, name, off + start),
+                                                        role=info["role"], container="MTD AImage/FIT+FDT",
+                                                        log=log, live_syms=ls)
+                                v["fit"] = fit
+                                info["kernels"].append(v)
+                                log("[mtd ] kernel FIT/FDT OK: compressed=%s raw=%d sha256=%s" % (
+                                    fit.get("compression"), len(raw), v.get("raw_kernel_sha256", "")[:16]))
+                            else:
+                                ui = parse_uimage(payload)
+                                raw = ui.pop("raw_kernel")
+                                v = analyze_kernel_blob(raw, origin="%s:%s+0x%x" % (path, name, off + start),
+                                                        role=info["role"], container="MTD AImage/uImage",
+                                                        uimage_info=ui, log=log, live_syms=ls)
+                                v["partition"] = name
+                                info["kernels"].append(v)
+                                log("[mtd ] kernel uImage OK: compressed=%s raw=%d sha256=%s" % (
+                                    ui.get("compression"), len(raw), v.get("raw_kernel_sha256", "")[:16]))
                         except Exception as e:
-                            info["warnings"].append("uImage da secao %d rejeitado: %s" % (idx, e))
+                            info["warnings"].append("kernel da secao %d rejeitado: %s" % (idx, e))
                     off += length
                     idx += 1
                 if progress:
@@ -2467,7 +2649,7 @@ def make_target_entry(candidate, opts=None, index=0):
             "grsec_lock": grsec_lock,
             "apply": list(APPLY_FLAGS),
             "flags": norm_flags,
-            "left_enabled": list(LEFT_ENABLED),
+            "left_enabled": list(sr.get("left_enabled") or LEFT_ENABLED),
             "verified": list(opts.get("superroot_verified") or []),
             "lock_optional": bool(opts.get("lock_optional", False)),
             "note": opts.get("superroot_note") or (

@@ -134,7 +134,7 @@ test('descoberta ParseJSON (issue #3): diagnostico de alinhamento/leitura curta,
   const idxNextChk = walk.indexOf('if nxt = cls then');
   assert.ok(idxNameOk > 0 && idxNextChk > idxNameOk, 'nome valido deve retornar antes de rejeitar next=0');
   // Varredura limita nome a regiao de 16 MB (libBrightScript pode cruzar 1 MB,
-  // ex.: 3930BR 15.3.4 classe 0x43908b00/name 0x438f1b5c) e conta fora.
+  // ex.: classe 0x43908b00/name 0x438f1b5c) e conta fora.
   assert.ok(prep.includes('region = page and &hff000000'));
   assert.ok(prep.includes('np > 4096 and np >= region and np < region + 16777216'));
   const findlibfake = fnBody(brs, 'dynFindLibBaseByFake', 'dynPrepareParseJson');

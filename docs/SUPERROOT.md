@@ -115,6 +115,19 @@ validação passo a passo.
 > mesmas `apply`/`left_enabled`), validado em root+superroot (`findtask=0`,
 > `lock=0`, `mount(tmpfs)` e `/proc` reais) e reboot persistente V2; offsets
 > completos em `kernels.json` (`h536x-15.3.4.2402`).
+>
+> O **3930BR 16.0.4.853 (`AEH.04E00853A`)** tem bloco derivado em
+> `grsec_block=0xc0765514` / `grsec_lock=0xc0765564` (`flags.grsec_lock=0x50`,
+> `lock_optional:true`, `apply` com 12 flags) e foi **validado na TV em
+> 2026-12-25**: `srpatch step grsec_lock --no-prim --allow-lock` (srpatch musl
+> com dança isolada em filho) 1→0, `sroot_tool` 12 flags (bad=0), efeitos reais
+> `mount(tmpfs)`, `mount(proc)`, `dmesg/klogctl`, `chmod`, `mknod`, socket
+> `AF_UNIX`, `shmget/shmat`, e manager `restore` → `apply/lock/0xc0765564`.
+> `superroot.verified: ["mount","proc","dmesg","chmod","mknod","unix","shmat",
+> "sysctl"]`. Persistência V2 `MODE=experimental` validada em 2 reboots
+> controlados. Observação: escrita de valor 1 via `srpatch w` não é segura
+> (teste malformado causou reboot); use `restore` (que repõe
+> `chroot_deny_sysctl` antes do lock) ou sysctl.
 
 Bloco de flags do grsec: base **`0x8091e518`** (tabela `ctl_table` em
 `0x80946264`, 27 entradas de `0x24`, handler `proc_dointvec_secure`).

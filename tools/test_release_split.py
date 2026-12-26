@@ -101,6 +101,17 @@ def test_pc_selector(td):
     assert open(os.path.join(out4, "MODE"), encoding="utf-8").read().strip() == "experimental"
     assert json.load(open(os.path.join(out4, "appx", "target.json"), encoding="utf-8"))["id"] == "3940x2-16.0.4.853"
     assert hashlib_md5(os.path.join(out4, "appx", "gx_bind_soft")) == v2_gx
+    # 3930BR/16.0.4.853 AEH (classic address=tree_entry, stamp_shift=0): escolhe o alvo novo (nao 3940X2)
+    out6 = run_pc_bundle(td, "3930aeh", "4.9.185-grsec", "AEH.04E00853A_@20261028_02:10",
+                         {"MIRAGEM_TARGET_ENV_OVERRIDE": wrong_v1})
+    env6 = env_lines(os.path.join(out6, "appx", "target.env"))
+    assert env6["id"] == "3930br-16.0.4.853" and env6["ghostlock_version"] == "2"
+    assert env6["stamp_mode"] == "classic" and env6["stamp_shift"] == "0" and "stamp_iov" not in env6
+    assert env6["model_ids"] == "3930X,3930BR" and env6["model_numbers"] == "3930BR" and env6["model_names"] == "EXPRESS"
+    assert all(k in env6 for k in V2_KEYS)
+    assert open(os.path.join(out6, "MODE"), encoding="utf-8").read().strip() == "experimental"
+    assert json.load(open(os.path.join(out6, "appx", "target.json"), encoding="utf-8"))["id"] == "3930br-16.0.4.853"
+    assert hashlib_md5(os.path.join(out6, "appx", "gx_bind_soft")) == v2_gx
 
 
 def hashlib_md5(path):
