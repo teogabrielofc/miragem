@@ -101,5 +101,6 @@
     "verified": [],
     "lock_optional": false,
     "note": "Offsets/flags derivados estaticamente pelo tools/fallback_kernel.py do kernel G6H.04E00853A e conferidos contra os simbolos do kallsyms do dispositivo. Escopo de validacao honesto: apenas read (stamp classico) e root (uid=0 via real_cred/cred=init_cred) foram validados no dispositivo, e a escrita task->fs=init_fs foi validada pelo exit status do helper (dance_mode=helper, um GhostLock dance por processo; no inline o kernel trava com o segundo dance). Escape de chroot, superroot (grsec_lock e as 12 flags ghroot), nsproxy e persistencia NAO foram validados: helper[4] nsproxy falhou com st=32512 (exit 127) e nao deve ser reivindicado. superroot.verified vazio e lock_optional=false; nao afirmar superroot/persistencia ate um run aprovado no dispositivo."
-  }
+  },
+  "experimental": true
 }

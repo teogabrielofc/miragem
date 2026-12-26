@@ -284,6 +284,7 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   assert.equal(t4850.ghostlock_version, 2);
   assert.equal(t4850.stamp_mode, 'classic');
   assert.equal(t4850.dance_mode, 'helper');
+  assert.equal(t4850.experimental, true);
   assert.equal(t4850.os, '16.0.4.853');
   assert.equal(t4850.build, 'G6H.04E00853A');
   assert.equal(t4850.kernel, '4.9.185-grsec');

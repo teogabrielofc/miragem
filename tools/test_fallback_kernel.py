@@ -249,6 +249,7 @@ def test_ghostlock_split_contract():
     assert t4850.get("model_numbers") == [], t4850.get("model_numbers")
     assert t4850.get("model_names") == [], t4850.get("model_names")
     assert t4850.get("hw_models") == [], t4850.get("hw_models")
+    assert t4850.get("experimental") is True, t4850.get("experimental")
     assert t4850.get("verified") == ["read", "root"], t4850.get("verified")
     assert t4850.get("superroot", {}).get("verified") == [], t4850.get("superroot", {}).get("verified")
     assert t4850.get("superroot", {}).get("lock_optional") is False
