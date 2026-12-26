@@ -257,6 +257,16 @@ def hm(obj):
 # ---------------------------------------------------------------------------
 # kallsyms embutido em kernel ARM Linux 4.9 (base-relative)
 # ---------------------------------------------------------------------------
+def _kallsyms_relbase_ok(v):
+    """Range valido de kallsyms_relative_base (inclui bases altas 0xc0... de kernels OS 16)."""
+    return 0x80000000 <= v < 0xF0000000
+
+
+def _cred_literal_ok(v):
+    """Range valido de literal de dados (init_cred/__per_cpu_offset/runqueues), base alta incluida."""
+    return 0x80000000 <= v < 0xF1000000
+
+
 def extract_kallsyms(raw, log=None):
     """Extrai simbolos do kallsyms comprimido dentro de um kernel cru.
 
@@ -395,7 +405,7 @@ def extract_kallsyms(raw, log=None):
     rb = rb_off = None
     for cand in range(ns_off - 16, ns_off, 4):
         v = u32(cand)
-        if 0x80000000 <= v < 0x90000000:
+        if _kallsyms_relbase_ok(v):
             rb, rb_off = v, cand
             break
     if rb is None:
@@ -742,7 +752,7 @@ class KernelAnalyzer:
                 cands = {}
                 for ins in self.disasm("prepare_kernel_cred", 0x220):
                     l = self.lit(ins)
-                    if l and 0x80000000 <= l < 0x81000000 and self._looks_like_cred(l):
+                    if l and _cred_literal_ok(l) and self._looks_like_cred(l):
                         cands[l] = ins.address
                 if len(cands) != 1:
                     raise ValueError("candidatos init_cred=%s" % [hex(x) for x in cands])
@@ -763,7 +773,7 @@ class KernelAnalyzer:
             for idx, ins in enumerate(insns):
                 if ins.mnemonic.startswith("ldr"):
                     lit = self.lit(ins)
-                    if lit and 0x80000000 <= lit < 0x81000000:
+                    if lit and _cred_literal_ok(lit):
                         dest = ins.reg_name(ins.operands[0].reg) if ins.operands and ins.operands[0].type == 1 else None
                         for j in range(idx + 1, min(idx + 16, len(insns))):
                             in2 = insns[j]
@@ -784,7 +794,7 @@ class KernelAnalyzer:
                 ins = insns[k]
                 if ins.mnemonic.startswith("ldr"):
                     lit = self.lit(ins)
-                    if lit and 0x80000000 <= lit < 0x81000000:
+                    if lit and _cred_literal_ok(lit):
                         dest = ins.reg_name(ins.operands[0].reg) if ins.operands and ins.operands[0].type == 1 else None
                         for j in range(k + 1, min(k + 10, len(insns))):
                             in2 = insns[j]

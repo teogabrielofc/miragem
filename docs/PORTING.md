@@ -243,6 +243,15 @@ os offsets `TODO`). O resultado é **estático**: um alvo novo continua com
 `verified: []`/`_draft` até teste na TV (`read`, `root`, `escape`,
 `superroot`) — não há validação de hardware automática.
 
+**Base alta (kernels `0xc0...`, ex. OS 16 4.9.185-grsec):** o parser aceita
+`kallsyms_relative_base` em `0x80000000..0xefffffff` e literais de
+dados (`init_cred`, `__per_cpu_offset`, `runqueues`) em
+`0x80000000..0xf0ffffff` — intervalos idênticos em `fallback_kernel.py`
+(`_kallsyms_relbase_ok`/`_cred_literal_ok`) e no Studio JS
+(`kallsymsRelBaseOk`/`credLiteralOk`). Kernels `0xc0...` são aceitos pelo
+parser, mas a derivação completa de offsets para 4.9.185-grsec ainda pode
+produzir `TODO` até os padrões de disassembly serem estendidos.
+
 O que foi medido como uid 501 nesta TV (H536X, 15.0.4.5537):
 
 | Recurso | uid 501 |

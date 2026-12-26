@@ -414,6 +414,51 @@ int main(int argc, char **argv){
         run("legacy_id_v2build.env", leg.replace("build_suffix=04E05537A", "build_suffix=34E02402A").replace("build=G1G.04E05537A", "build=DDG.34E02402A"), False)
 
 
+def _make_kallsyms_blob(relative_base):
+    """Blob minimo de kallsyms (257 simbolos) no layout aceito por extract_kallsyms.
+
+    Layout (mesmo do extrator): kallsyms_offsets[N] -> kallsyms_relative_base ->
+    kallsyms_num_syms -> kallsyms_names -> kallsyms_markers ->
+    kallsyms_token_table (256 strings) -> kallsyms_token_index[256] (u16).
+    """
+    num = 257
+    names = [b"T_stext"] + [b"T_sym%03d" % i for i in range(256)]
+    # token_table: 256 strings NUL-terminadas de 1 caractere; token i = chr(33+i%94).
+    token_table = b"".join(bytes([33 + (i % 94), 0]) for i in range(256))
+    token_index = struct.pack("<256H", *range(0, 512, 2))
+    # names: byte de tamanho + indices de token (chars 33..126 -> token ord(c)-33)
+    stream = bytearray()
+    name_offsets = []
+    for nm in names:
+        name_offsets.append(len(stream))
+        stream.append(len(nm))
+        stream.extend(ord(c) - 33 for c in nm.decode("latin-1"))
+    assert name_offsets[256] > 0  # markers[1] precisa ser != 0
+    offsets = struct.pack("<%dI" % num, *(0x100000 + 4 * i for i in range(num)))
+    window = struct.pack("<3I", 0, 0, 0) + struct.pack("<I", relative_base)
+    num_syms = struct.pack("<I", num)
+    markers = struct.pack("<2I", 0, name_offsets[256])
+    # 12 B de prefixo alinham num_syms a 16 B; 12 B entre num_syms e names;
+    # 1024 B no fim para o scan do token_index enxergar a tabela.
+    return (b"\0" * 12 + offsets + window + num_syms + b"\0" * 12
+            + bytes(stream) + markers + token_table + token_index + b"\0" * 1024)
+
+
+def test_high_base_kallsyms_range():
+    assert fk._kallsyms_relbase_ok(0x80008000)
+    assert fk._kallsyms_relbase_ok(0xc0208000)
+    assert not fk._kallsyms_relbase_ok(0xf0000000)
+    assert fk._cred_literal_ok(0xc0a17fbc)
+    assert not fk._cred_literal_ok(0xf1000000)
+    # Blob minimo com 257 simbolos e relative_base 0xc0208000 (base alta OS 16).
+    got = fk.extract_kallsyms(_make_kallsyms_blob(0xc0208000))
+    assert got["relative_base"] == 0xc0208000
+    # _stext = relative_base + offsets[0] (0x100000) = 0xc0308000
+    assert got["symbols"]["_stext"] == 0xc0308000
+    got_low = fk.extract_kallsyms(_make_kallsyms_blob(0x80008000))
+    assert got_low["symbols"]["_stext"] == 0x80108000
+
+
 def main():
     test_uimage_crc()
     test_aimage_and_scan()
@@ -423,6 +468,7 @@ def main():
     test_real_kernel_v2_if_available()
     test_ghostlock_split_contract()
     test_target_config_c_rules()
+    test_high_base_kallsyms_range()
     print("OK: testes leves de fallback_kernel.py passaram")
 
 

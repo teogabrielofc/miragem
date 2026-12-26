@@ -7,7 +7,7 @@ import { gzipSync } from 'fflate';
 import {
   aes128CbcDecryptRaw, decryptUpdateRoku, inspectUpdateRoku, inspectTarUpdate, parseManifestText,
   parseUimage, parseAimage, parseZImageHeader, parseSquashfsHeader, analyzeBlobRecursive, analyzeKernelBlob,
-  analyzeRawKernel, extractKallsyms, loadElf32, scanMtdKernel, makeTargetEntry, compareWithKnown,
+  analyzeRawKernel, extractKallsyms, loadElf32, kallsymsRelBaseOk, credLiteralOk, scanMtdKernel, makeTargetEntry, compareWithKnown,
   writePortOutputs, inspectLocalFile, ROKU_UPDATE_AES_KEY, APPLY_FLAGS, LEFT_ENABLED,
 } from '../www/core/kernel_engine.js';
 import { sha256, md5, crc32, utf8Encode, concatBytes } from '../www/core/bytes.js';
@@ -74,6 +74,45 @@ function encryptUpdate(clear, key = ROKU_UPDATE_AES_KEY) {
   cipher.setAutoPadding(false);
   return new Uint8Array(Buffer.concat([cipher.update(Buffer.from(padded)), cipher.final()]));
 }
+function makeKallsymsBlob(relativeBase) {
+  // Blob minimo de kallsyms (257 simbolos) no layout aceito por extractKallsyms:
+  // offsets[N] -> relative_base -> num_syms -> names -> markers -> token_table -> token_index.
+  const names = ['T_stext', ...Array.from({ length: 256 }, (_, i) => `T_sym${String(i).padStart(3, '0')}`)];
+  const stream = [];
+  const nameOffsets = [];
+  for (const nm of names) {
+    nameOffsets.push(stream.length);
+    stream.push(nm.length);
+    for (const ch of nm) stream.push(ch.charCodeAt(0) - 33);
+  }
+  const num = names.length;
+  const buf = new Uint8Array(12 + num * 4 + 16 + 4 + 12 + stream.length + 8 + 512 + 512 + 1024);
+  const dv = new DataView(buf.buffer);
+  let o = 12;
+  for (let i = 0; i < num; i++) dv.setUint32(o + 4 * i, (0x100000 + 4 * i) >>> 0, true);
+  o += num * 4 + 12; // janela de 16 B: 12 zeros + relative_base em num_syms-4
+  dv.setUint32(o, relativeBase >>> 0, true); o += 4;
+  dv.setUint32(o, num, true); o += 4 + 12; // num_syms + 12 B antes de names (16-alinhado)
+  for (const b of stream) buf[o++] = b;
+  dv.setUint32(o, 0, true); dv.setUint32(o + 4, nameOffsets[256], true); o += 8;
+  for (let i = 0; i < 256; i++) { buf[o + 2 * i] = 33 + (i % 94); buf[o + 2 * i + 1] = 0; }
+  o += 512;
+  for (let i = 0; i < 256; i++) dv.setUint16(o + 2 * i, 2 * i, true);
+  return buf;
+}
+test('kallsyms base alta: range predicates e extracao 0xc0208000', () => {
+  assert.equal(kallsymsRelBaseOk(0x80008000), true);
+  assert.equal(kallsymsRelBaseOk(0xc0208000), true);
+  assert.equal(kallsymsRelBaseOk(0xf0000000), false);
+  assert.equal(credLiteralOk(0xc0a17fbc), true);
+  assert.equal(credLiteralOk(0xf1000000), false);
+  const got = extractKallsyms(makeKallsymsBlob(0xc0208000));
+  assert.equal(got.relative_base, 0xc0208000);
+  // _stext = relative_base + offsets[0] (0x100000) = 0xc0308000
+  assert.equal(got.symbols._stext, 0xc0308000);
+  const gotLow = extractKallsyms(makeKallsymsBlob(0x80008000));
+  assert.equal(gotLow.symbols._stext, 0x80108000);
+});
 
 test('kallsyms/ELF: extrai simbolos embutidos e rejeita imagem invalida', async () => {
   assert.throws(() => extractKallsyms(new Uint8Array(2048)), /kallsyms_token_table/);
