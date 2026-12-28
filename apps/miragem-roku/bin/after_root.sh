@@ -4,8 +4,15 @@
 #
 # 1. staging do gerenciador/SSH a partir de /tmp/appx (copia do pkg do app);
 # 2. superroot: srpatch step grsec_lock --no-prim --allow-lock (1 corrida GhostLock; sysctl+primitiva) + sroot_tool;
-# 3. sobe miragemd (8090) e Dropbear SSH (22); rootagent ja sobe o bindsh 2222;
-# 4. grava /tmp/appx/after.log e /tmp/appx/install.done para o app acompanhar
+# 3. ultima operacao GhostLock: se target.env tiver tcp_wmem_ptr, restaura
+#    tcp_wmem.data (srpatch w) e reescreve 4096 16384 4194304 em
+#    /proc/sys/net/ipv4/tcp_wmem (o proprio GhostLock grava tcp_wmem_data-4 no
+#    ponteiro de destino; a escrita do sysctl repoe sysctl_tcp_wmem[]);
+#    o vizinho __per_cpu_offset-4 (ex.: 0xc07652ec no 3930BR) NAO e restaurado:
+#    valor original nao e derivavel com seguranca e escrita de valor 0/pequeno
+#    via GhostLock e conhecida como insegura (reboot);
+# 4. sobe miragemd (8090) e Dropbear SSH (22); rootagent ja sobe o bindsh 2222;
+# 5. grava /tmp/appx/after.log e /tmp/appx/install.done para o app acompanhar
 #    somente se o superroot confirmar findtask=0 E grsec_lock=0 (e flags base 0).
 APPX=/tmp/appx
 LOG=$APPX/after.log
@@ -19,6 +26,53 @@ rm -f "$DONE" 2>/dev/null || true
 
 log() {
     printf '[%s] %s\n' "$(date '+%H:%M:%S' 2>/dev/null || echo '?')" "$*" >> "$LOG" 2>/dev/null || true
+}
+
+# Desfaz o ponteiro tcp_wmem.data deixado por kread2 (GhostLock) e repoe os
+# valores do sysctl. Deve rodar depois de TODA operacao GhostLock (sroot_tool
+# nao faz GhostLock; step grsec_lock usa --no-prim) e antes de manager/SSH.
+# tcp_wmem_ptr e opcional: alvos sem o campo apenas registram skip.
+restore_tcpwmem() {
+    _tw_env="$APPX/target.env"
+    _tw_addr=$(sed -n 's/^tcp_wmem_data=//p' "$_tw_env" 2>/dev/null | head -n 1 | tr -d ' \r\n')
+    _tw_ptr=$(sed -n 's/^tcp_wmem_ptr=//p' "$_tw_env" 2>/dev/null | head -n 1 | tr -d ' \r\n')
+    if [ -z "$_tw_addr" ] || [ -z "$_tw_ptr" ]; then
+        log "TCPWMEM skip (tcp_wmem_data/tcp_wmem_ptr ausente em target.env)"
+        return 0
+    fi
+    _tw_ok=1
+    for _tw_v in "$_tw_addr" "$_tw_ptr"; do
+        case "$_tw_v" in
+            0x[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+            *) _tw_ok=0 ;;
+        esac
+        case "$_tw_v" in
+            0x00000000|0x0) _tw_ok=0 ;;
+        esac
+    done
+    if [ "$_tw_ok" != "1" ]; then
+        log "TCPWMEM skip (endereco/ponteiro invalido addr=${_tw_addr} ptr=${_tw_ptr})"
+        return 0
+    fi
+    if [ ! -x "$APPX/srpatch" ]; then
+        log "TCPWMEM skip (srpatch ausente em $APPX)"
+        return 0
+    fi
+    _tw_before=$(cat /proc/sys/net/ipv4/tcp_wmem 2>/dev/null | tr '\011\015\012' '   ')
+    log "TCPWMEM restore ptr addr=$_tw_addr ptr=$_tw_ptr before=${_tw_before:-?}"
+    "$APPX/srpatch" w "$_tw_addr" "$_tw_ptr" >> "$LOG" 2>&1
+    _tw_rc=$?
+    log "TCPWMEM restore ptr rc=$_tw_rc"
+    if [ "$_tw_rc" = "0" ]; then
+        printf '4096 16384 4194304\n' > /proc/sys/net/ipv4/tcp_wmem 2>>"$LOG"
+        _tw_wrc=$?
+        _tw_now=$(cat /proc/sys/net/ipv4/tcp_wmem 2>/dev/null | tr '\011\015\012' '   ')
+        _tw_rmem=$(cat /proc/sys/net/ipv4/tcp_rmem 2>/dev/null | tr '\011\015\012' '   ')
+        log "TCPWMEM restore sysctl rc=$_tw_wrc tcp_wmem=${_tw_now:-?} tcp_rmem=${_tw_rmem:-?}"
+    else
+        log "TCPWMEM restore failed rc=$_tw_rc (sysctl nao reescrito)"
+    fi
+    return 0
 }
 
 finish() {
@@ -144,6 +198,9 @@ else
     SR_OK=0
     log "SUPERROOT FAIL findtask=${ft:-?} lock=${lk:-?} deny_mount=${cm:-?} caps=${cc:-?} deny_sysctl=${cs:-?}"
 fi
+
+# --- ultima operacao GhostLock: restaura tcp_wmem.data/valores -------------
+restore_tcpwmem
 
 # --- gerenciador 8090 --------------------------------------------------------
 if ! $BIN pidof miragemd >/dev/null 2>&1; then

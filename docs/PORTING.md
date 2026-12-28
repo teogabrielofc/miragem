@@ -356,6 +356,13 @@ controlados (bundle 31 arquivos/manifest OK, hook `/nvram/SharedObjectNumPages`,
 corrigidos). Houve 2 reboots não planejados na validação (teste malformado
 `srpatch w` com valor 1, e poll do app antes do fix `quietTicks`) sem comando
 de flash/MTD/U-Boot/update; o SO continuou AEH.
+**Mitigação pós-GhostLock (issue #13):** `after_root.sh` restaura
+automaticamente `tcp_wmem.data`/valores quando `target.env` traz o campo
+opcional `tcp_wmem_ptr` (`0xc076a09c` no 3930BR AEH) e grava
+`4096 16384 4194304` em `/proc/sys/net/ipv4/tcp_wmem`; o vizinho
+`__per_cpu_offset-4` (`0xc07652ec`) permanece corrompido como limitação
+conhecida (não restaurar com escrita de valor 0/pequeno via GhostLock; ver
+`KERNELS.md` §2.3). Outros alvos sem o campo fazem skip e continuam válidos.
 
 ## 1.1 Portar é **duas** coisas: root e superroot — ambos **obrigatórios**
 

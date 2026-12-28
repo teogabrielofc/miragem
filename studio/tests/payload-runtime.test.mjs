@@ -60,6 +60,8 @@ test('payload: validacao bloqueia TODO/ausente/faixa/arch/grsec incoerente', () 
   const badShiftIov = newTarget(); badShiftIov.stamp_mode = 'classic'; badShiftIov.stamp_iov = true; badShiftIov.stamp_shift = 0; cases.push(badShiftIov);
   const badIovType = newTarget(); badIovType.stamp_iov = '1'; cases.push(badIovType);
   const legacyIov = legacyTarget(); legacyIov.stamp_iov = true; cases.push(legacyIov);
+  const badTwPtr = newTarget(); badTwPtr.tcp_wmem_ptr = '0x1234'; cases.push(badTwPtr);
+  const badTwTxt = newTarget(); badTwTxt.tcp_wmem_ptr = 'nope'; cases.push(badTwTxt);
   for (const x of cases) { const v = validateDerivedTarget(x); assert.equal(v.ok, false, JSON.stringify(x).slice(0, 140)); assert.ok(v.missing.length > 0 || v.errors.length > 0); }
   assert.throws(() => targetEnvFromTarget(a), /incompleto|invalido/);
   assert.throws(() => buildPatchedAppZip({ baseZipBytes: BASE_ZIP, target: a, kernelsDoc: KERNELS }), /incompleto|invalido/);
@@ -72,6 +74,9 @@ test('payload: validacao bloqueia TODO/ausente/faixa/arch/grsec incoerente', () 
   assert.match(targetEnvFromTarget(t3930Aeh), /^stamp_mode=classic$/m);
   assert.match(targetEnvFromTarget(t3930Aeh), /^stamp_shift=0$/m);
   assert.equal(/^stamp_iov=/m.test(targetEnvFromTarget(t3930Aeh)), false);
+  assert.equal(t3930Aeh.tcp_wmem_ptr, '0xc076a09c');
+  assert.match(targetEnvFromTarget(t3930Aeh), /^tcp_wmem_ptr=0xc076a09c$/m);
+  assert.equal(/^tcp_wmem_ptr=/m.test(targetEnvFromTarget(newTarget())), false, 'campo opcional nao vaza para outros alvos');
   const leg = legacyTarget();
   const lv = validateDerivedTarget(leg);
   assert.equal(lv.ok, true, lv.reason);
@@ -263,6 +268,10 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   const after = fs.readFileSync(path.join(STUDIO_DIR, '..', 'tools', 'roku_after_root.sh'), 'utf8');
   assert.ok(after.includes('step grsec_lock --no-prim --allow-lock'));
   assert.equal(/step grsec_lock --allow-lock/.test(after), false, 'sem --no-prim nao pode (dobra GhostLock)');
+  assert.ok(after.includes('restore_tcpwmem') && after.includes('tcp_wmem_ptr') && after.includes('4096 16384 4194304'), 'after_root restaura tcp_wmem');
+  assert.ok(after.includes('TCPWMEM restore') && after.includes('TCPWMEM skip'), 'after_root loga restore/skip');
+  assert.ok(after.indexOf('SROOT_TOOL rc=') < after.indexOf('restore_tcpwmem\n'), 'restore ocorre depois do sroot_tool');
+  assert.equal(/srpatch[^\n]*0xc07652ec/.test(after), false, 'nao escreve no vizinho per-CPU');
   assert.ok(hdr.includes('has_lock')); assert.ok(hdr.includes('c->nflags > d.nflags')); assert.ok(hdr.includes('grsec_lock != grsec_block+flag.grsec_lock'));
   assert.ok(hdr.includes('ghostlock_version')); assert.ok(hdr.includes('GhostLock v2 nunca no alvo legacy 15.0.4'));
   // helper mode + fallback cpuinfo (PR 2b)
@@ -309,6 +318,7 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.ok(brs.includes('lines.Push("stamp_mode=" + sm)'), 'targetEnvText grava stamp_mode explicito');
   assert.ok(brs.includes('lines.Push("stamp_iov=1")'), 'targetEnvText grava stamp_iov para classic iovstack');
   assert.ok(brs.includes('lines.Push("stamp_shift="'), 'targetEnvText grava stamp_shift');
+  assert.ok(brs.includes('lines.Push("tcp_wmem_ptr=" + twp)'), 'targetEnvText grava tcp_wmem_ptr opcional');
   assert.ok(brs.includes('quietTicks'), 'instalador tem janela quieta para AEH stamp_shift=0');
   assert.ok(brs.includes('m.installer.quietTicks = 100'), 'quietTicks=100 no GhostLock AEH');
   assert.ok(hdr.includes('stamp_iov')); assert.ok(gxb.includes('CFG.stamp_iov') && srp.includes('CFG.stamp_iov'));
@@ -352,6 +362,10 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   const t3930AehTxt = dec.decode(z['data/targets/3930br-16.0.4.853.env']);
   assert.ok(t3930AehTxt.includes('id=3930br-16.0.4.853') && t3930AehTxt.includes('stamp_mode=classic') && t3930AehTxt.includes('stamp_shift=0'));
   assert.equal(/^stamp_iov=/m.test(t3930AehTxt), false);
+  assert.match(t3930AehTxt, /^tcp_wmem_ptr=0xc076a09c$/m);
+  const t3930AehJson = JSON.parse(dec.decode(z['data/targets/3930br-16.0.4.853.json']));
+  assert.equal(t3930AehJson.tcp_wmem_ptr, '0xc076a09c');
+  assert.equal(/^tcp_wmem_ptr=/m.test(t3940Txt), false);
   const t4850Txt = dec.decode(z['data/targets/4850x-16.0.4.853.env']);
   assert.ok(t4850Txt.includes('id=4850x-16.0.4.853') && t4850Txt.includes('stamp_mode=classic') && t4850Txt.includes('dance_mode=helper') && t4850Txt.includes('lock_optional=0'));
   const t3941Txt = dec.decode(z['data/targets/3941x-16.0.4.853.env']);
@@ -366,6 +380,7 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.ok(binAfter.includes('step grsec_lock --no-prim --allow-lock'));
   assert.equal(/step grsec_lock --allow-lock/.test(binAfter), false);
   assert.ok(binAfter.includes('SUPERROOT FAIL') && binAfter.includes('superroot=$srword'), 'after_root exige superroot ok para DONE/install.done');
+  assert.ok(binAfter.includes('restore_tcpwmem') && binAfter.includes('TCPWMEM restore') && binAfter.includes('tcp_wmem_ptr'), 'after_root do ZIP restaura tcp_wmem');
   // H536X legacy validado (1.2.0): arquivos embutidos e selecao no app
   for (const [name, md5] of [['gx_bind_soft','99f5bbc5174afe917fd04425ad389003'],['srpatch','68fb42c4f8d10097e0bae69b3c221862'],['sroot_tool','8fe1ddc5b90b1c0375a2f1976ade05f4']]) {
     assert.ok(z['bin/legacy_h536x/' + name], 'legacy ' + name);

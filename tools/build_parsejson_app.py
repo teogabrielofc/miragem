@@ -9,7 +9,7 @@ Variaveis: ARMEL_ROOT (default ../brightscript-re/armel-root).
 Nao toca no brightscript-dump, no fluxo Ginga (payload/<id>/gx_bind.rld,
 exploit/gx_bind.c, auto_root.py etc.) nem em firmware.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, zipfile
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "apps", "miragem-roku")
@@ -320,6 +320,15 @@ def stage_assets():
             for k in v2_keys:
                 if k in offs:
                     raise SystemExit("target legacy %s com campo v2 %s" % (t.get("id"), k))
+        twp = t.get("tcp_wmem_ptr")
+        if twp is not None and str(twp).strip() != "":
+            twp_s = str(twp).strip()
+            if not re.match(r"^0x[0-9a-fA-F]{1,8}$", twp_s):
+                raise SystemExit("target %s com tcp_wmem_ptr invalido" % t.get("id"))
+            twp_n = int(twp_s, 16)
+            if twp_n < 0x40000000 or twp_n >= 0xfff00000:
+                raise SystemExit("target %s com tcp_wmem_ptr fora da faixa de kernel" % t.get("id"))
+            lines.append("tcp_wmem_ptr=%s" % twp_s)
         lines.append("apply=%s" % ",".join(sr.get("apply") or []))
         lines.append("left_enabled=%s" % ",".join(sr.get("left_enabled") or []))
         for name, off in (sr.get("flags") or {}).items():

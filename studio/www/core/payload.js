@@ -79,6 +79,13 @@ export function validateDerivedTarget(target) {
   if (Array.isArray(target._todo) && target._todo.length) missing.push('_todo');
 
   const errors = [];
+  if (target.tcp_wmem_ptr !== undefined && target.tcp_wmem_ptr !== null && String(target.tcp_wmem_ptr).trim() !== '') {
+    if (!isHex32(target.tcp_wmem_ptr)) errors.push('tcp_wmem_ptr invalido');
+    else {
+      const tw = hex32Num(target.tcp_wmem_ptr);
+      if (!(tw >= 0x40000000 && tw < 0xfff00000)) errors.push('tcp_wmem_ptr fora da faixa de kernel');
+    }
+  }
   if (glv && legacy && glv !== 1) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
   if (glv === 1 && !legacy) errors.push('GhostLock v1 e somente o legacy H536X 15.0.4.5537');
   if (glv === 2 && legacy) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
@@ -202,6 +209,8 @@ export function targetEnvFromTarget(target) {
   );
   const offsetKeys = glv === 1 ? PAYLOAD_OFFSET_KEYS : PAYLOAD_ALL_OFFSET_KEYS;
   for (const k of offsetKeys) lines.push(`${k}=${envClean(offs[k])}`);
+  const twp = envClean(target.tcp_wmem_ptr ?? '');
+  if (twp) lines.push(`tcp_wmem_ptr=${twp}`);
   lines.push(`apply=${(sr.apply || []).map(envClean).join(',')}`);
   lines.push(`left_enabled=${(sr.left_enabled || []).map(envClean).join(',')}`);
   const flags = Object.entries(sr.flags || {}).sort(([a], [b]) => a.localeCompare(b));

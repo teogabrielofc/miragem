@@ -299,6 +299,8 @@ def test_ghostlock_split_contract():
     assert t3930aeh["offsets"]["rq_curr"] == "0x4a8" and t3930aeh["offsets"]["rq_idle"] == "0x4ac"
     assert t3930aeh["offsets"]["ghost_buf"] == "0xc0771cd0" and t3930aeh["offsets"]["init_task"] == "0xc076b4c0"
     assert t3930aeh["offsets"]["panic_on_oops"] == "0xc079f76c"
+    assert t3930aeh.get("tcp_wmem_ptr") == "0xc076a09c", t3930aeh.get("tcp_wmem_ptr")
+    assert all(t.get("tcp_wmem_ptr") is None for t in (leg, v2, t3940, t4850, t3941))
     assert t3930aeh["superroot"]["grsec_block"] == "0xc0765514" and t3930aeh["superroot"]["grsec_lock"] == "0xc0765564"
     assert t3930aeh["superroot"]["lock_optional"] is True
     assert t3930aeh["superroot"]["left_enabled"] == ["chroot_deny_fchdir", "chroot_deny_pivot", "grsec_lock"]
@@ -406,6 +408,7 @@ def test_ghostlock_split_contract():
     assert "\nmodel_numbers=3930X,3930BR\n" in env_3930aeh and "\nmodel_names=EXPRESS\n" in env_3930aeh
     assert "\nghost_buf=0xc0771cd0\n" in env_3930aeh and "\ntask_cred=0x578\n" in env_3930aeh
     assert "\npanic_on_oops=0xc079f76c\n" in env_3930aeh
+    assert "\ntcp_wmem_ptr=0xc076a09c\n" in env_3930aeh
     for k in v2keys:
         assert ("\n%s=" % k) in env_3930aeh
     env_4850 = open(os.path.join(app, "data", "targets", "4850x-16.0.4.853.env"), encoding="utf-8").read()
@@ -429,6 +432,18 @@ def test_ghostlock_split_contract():
     assert "\nflag.grsec_lock=0x5c\n" in env_3941
     for k in v2keys:
         assert ("\n%s=" % k) in env_3941
+    for env_other in (env_leg, env_v2, env_3940, env_4850, env_3941):
+        assert "\ntcp_wmem_ptr=" not in env_other
+    # campo opcional tcp_wmem_ptr sobrevive no kernels.json do app/Studio e target.json
+    import json as _json
+    for rel in ("apps/miragem-roku/bin/kernels.json", "studio/www/resources/kernels.json"):
+        kdoc = _json.load(open(os.path.join(root, rel), encoding="utf-8"))
+        kt = next(x for x in kdoc["targets"] if x["id"] == "3930br-16.0.4.853")
+        assert kt.get("tcp_wmem_ptr") == "0xc076a09c", rel
+    tjson = _json.load(open(os.path.join(app, "data", "targets", "3930br-16.0.4.853.json"), encoding="utf-8"))
+    assert tjson.get("tcp_wmem_ptr") == "0xc076a09c"
+    build_py = open(os.path.join(root, "tools", "build_parsejson_app.py"), encoding="utf-8").read()
+    assert 'tcp_wmem_ptr' in build_py and 'lines.append("tcp_wmem_ptr=%s" % twp_s)' in build_py
     # hashes legacy 1.2.0 preservados (app e tools)
     import hashlib
     for rel, exp in (("apps/miragem-roku/bin/legacy_h536x/gx_bind_soft", "99f5bbc5174afe917fd04425ad389003"),

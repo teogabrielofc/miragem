@@ -166,7 +166,9 @@ test('modelo especifico: H536X + PTV24G5YR2CP casa; H000X sozinho, TCL e G000X/E
   assert.match(env3930Aeh, /^stamp_mode=classic$/m);
   assert.match(env3930Aeh, /^stamp_shift=0$/m);
   assert.equal(/^stamp_iov=/m.test(env3930Aeh), false);
+  assert.match(env3930Aeh, /^tcp_wmem_ptr=0xc076a09c$/m);
   assert.equal(validateTargetEnvForDevice(env3930Aeh, { kernel: '4.9.185-grsec', buildInfo: 'AEH.04E00853A_@20261028_02:10', ...hw3930 }).ok, true);
+  assert.equal(validateTargetEnvForDevice(env3930Aeh.replace(/^tcp_wmem_ptr=.*$/m, 'tcp_wmem_ptr=0x1234'), { kernel: '4.9.185-grsec', buildInfo: 'AEH.04E00853A_@20261028_02:10', ...hw3930 }).ok, false);
   assert.equal(validateTargetEnvForDevice(env3930Aeh.replace(/^stamp_shift=.*$/m, 'stamp_shift=8'), { kernel: '4.9.185-grsec', buildInfo: 'AEH.04E00853A_@20261028_02:10', ...hw3930 }).ok, false);
 });
 

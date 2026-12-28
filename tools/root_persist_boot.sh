@@ -154,6 +154,11 @@ target_env_ok() {
         if (!(ts > 0 && ts <= po)) { print "task_size invalido"; exit 1 }
         if (!(th >= 4096 && th <= 65536)) { print "thread_size invalido"; exit 1 }
         t = th; while (t > 1) { if (t % 2 != 0) { print "thread_size nao potencia de 2"; exit 1 } t = int(t / 2) }
+        twp = val["tcp_wmem_ptr"]
+        if (twp != "") {
+            if (!hx(twp)) { print "tcp_wmem_ptr invalido"; exit 1 }
+            v = hexval(twp); if (!(v >= po && v < 4293918720)) { print "tcp_wmem_ptr fora da faixa"; exit 1 }
+        }
         for (i in addr) { v = hexval(val[addr[i]]); if (!(v >= po && v < 4293918720)) { print "endereco fora da faixa: " addr[i]; exit 1 } }
         for (i in small) { v = hexval(val[small[i]]); if (!(v > 0 && v < 8192)) { print "offset fora da faixa: " small[i]; exit 1 } }
         block = hexval(val["grsec_block"]); lock = hexval(val["grsec_lock"])

@@ -80,6 +80,10 @@ export function validateTargetEnvForDevice(envText, { kernel = '', buildInfo = '
   if (envStampShift === '0' && envStampIov === '1') errors.push('stamp_shift=0 incompativel com stamp_iov');
   if ((legacy || glv === 1) && envStampShift && envStampShift !== '4') errors.push('stamp_shift!=4 proibido no legacy 15.0.4');
   if (!glv) missing.push('ghostlock_version');
+  if (env.tcp_wmem_ptr !== undefined && env.tcp_wmem_ptr !== null && String(env.tcp_wmem_ptr).trim() !== '') {
+    const twp = num(env.tcp_wmem_ptr);
+    if (twp === null || !(twp >= 0x40000000 && twp < 0xfff00000)) errors.push('tcp_wmem_ptr invalido/fora da faixa');
+  }
   if (legacy) {
     if (glv && glv !== 1) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
     for (const k of PAYLOAD_V2_OFFSET_KEYS) {

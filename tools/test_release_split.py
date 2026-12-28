@@ -108,9 +108,12 @@ def test_pc_selector(td):
     assert env6["id"] == "3930br-16.0.4.853" and env6["ghostlock_version"] == "2"
     assert env6["stamp_mode"] == "classic" and env6["stamp_shift"] == "0" and "stamp_iov" not in env6
     assert env6["model_ids"] == "3930X,3930BR" and env6["model_numbers"] == "3930X,3930BR" and env6["model_names"] == "EXPRESS"
+    assert env6.get("tcp_wmem_ptr") == "0xc076a09c", env6.get("tcp_wmem_ptr")
     assert all(k in env6 for k in V2_KEYS)
     assert open(os.path.join(out6, "MODE"), encoding="utf-8").read().strip() == "experimental"
-    assert json.load(open(os.path.join(out6, "appx", "target.json"), encoding="utf-8"))["id"] == "3930br-16.0.4.853"
+    tjson6 = json.load(open(os.path.join(out6, "appx", "target.json"), encoding="utf-8"))
+    assert tjson6["id"] == "3930br-16.0.4.853" and tjson6.get("tcp_wmem_ptr") == "0xc076a09c"
+    assert "tcp_wmem_ptr" not in env4
     assert hashlib_md5(os.path.join(out6, "appx", "gx_bind_soft")) == v2_gx
     # 3941X/16.0.4.853 CRH (classic + helper): escolhe o alvo proprio (nao 3930br/3940x2/4850x)
     out7 = run_pc_bundle(td, "3941", "4.9.185-grsec", "CRH.04E00853A_@20261028_02:10",

@@ -277,6 +277,12 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   assert.equal(t3930aeh.superroot.grsec_lock, '0xc0765564');
   assert.equal(t3930aeh.offsets.init_cred, '0xc0771cd8');
   assert.equal(t3930aeh.offsets.tcp_wmem_data, '0xc0799950');
+  assert.equal(t3930aeh.tcp_wmem_ptr, '0xc076a09c');
+  assert.equal(leg.tcp_wmem_ptr, undefined);
+  assert.equal(v2.tcp_wmem_ptr, undefined);
+  assert.equal(t3940.tcp_wmem_ptr, undefined);
+  assert.equal(t4850.tcp_wmem_ptr, undefined);
+  assert.equal(t3941.tcp_wmem_ptr, undefined);
   assert.equal(t3930aeh.offsets.ghost_buf, '0xc0771cd0');
   assert.equal(t3930aeh.offsets.panic_on_oops, '0xc079f76c');
   for (const k of v2keys) assert.ok(/^0x[0-9a-fA-F]+$/.test(t3930aeh.offsets[k]), 'v2 3930BR AEH tem ' + k);

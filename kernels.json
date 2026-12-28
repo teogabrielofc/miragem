@@ -399,6 +399,7 @@
         "init_nsproxy": "0xc0771c24",
         "panic_on_oops": "0xc079f76c"
       },
+      "tcp_wmem_ptr": "0xc076a09c",
       "superroot": {
         "method": "ghostlock-u32-write",
         "grsec_block": "0xc0765514",

@@ -158,6 +158,8 @@ if sr:
         keys += ["ghost_buf","init_task","init_fs","init_nsproxy","panic_on_oops"]
     for k in keys:
         if k in (t.get("offsets") or {}): print("%s=%s" % (k, t["offsets"][k]))
+    twp = str(t.get("tcp_wmem_ptr") or "").strip()
+    if twp: print("tcp_wmem_ptr=%s" % twp)
     print("apply=%s" % ",".join(sr.get("apply") or []))
     print("left_enabled=%s" % ",".join(sr.get("left_enabled") or []))
     for k,v in (sr.get("flags") or {}).items(): print("flag.%s=%s" % (k, v))

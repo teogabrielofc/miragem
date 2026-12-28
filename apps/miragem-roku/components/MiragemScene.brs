@@ -5251,6 +5251,8 @@ function targetEnvText(kt as Object) as String
         v = fieldStr(offs, k)
         if v <> "" then lines.Push(k + "=" + v)
     end for
+    twp = getStr(kt, "tcp_wmem_ptr")
+    if twp <> "" then lines.Push("tcp_wmem_ptr=" + twp)
     ap = sr["apply"]
     if ap <> invalid and ap.Count() > 0 then
         txt = ""

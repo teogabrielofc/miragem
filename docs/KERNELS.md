@@ -147,6 +147,12 @@ do espaço do kernel (`0x80000000`+); os demais são offsets de campo.
 | `init_nsproxy` | `init_task.nsproxy` | alinhar `task->nsproxy` ao `mnt_ns` init (mount real) |
 | `panic_on_oops` | `panic_on_oops` | GhostLock v2: zerar via stamp para não panicar em oops |
 
+Campo opcional de topo (fora de `offsets`): `tcp_wmem_ptr` guarda o valor
+original do ponteiro `tcp_wmem.data` (para o 3930BR AEH, `0xc076a09c`), que é
+copiado para `target.env` e usado pelo `after_root.sh` para desfazer o
+repontamento deixado por `kread2` (ver §2.3). Alvos sem esse campo continuam
+válidos e apenas registram `TCPWMEM skip` no `after.log`.
+
 ### 1.1.1 Split explícito GhostLock v1 legacy x GhostLock v2
 
 - **GhostLock v1 legacy (`ghostlock_version: 1`)** é o caminho validado na
@@ -550,6 +556,46 @@ causaram reboot); outros alvos mantêm o polling original. **Regra:**
 `srpatch` nunca deve ser recompilado com glibc (o caminho clássico 3940X2/AEH
 depende do musl estático); o build `tools/build_parsejson_app.py` preserva o
 `srpatch` musl pré-compilado se `MUSL_CC`/`zig` não estiverem presentes.
+
+## 2.3 Mitigação `tcp_wmem` após GhostLock (issue #13)
+
+O primitivo de escrita do GhostLock grava `value` em `target` e, se
+`value != 0`, grava `target-4` no endereço `value`. Por isso cada `kread2(x)`
+(que chama `do_ghost(CFG.tcp_wmem_data, x-4)`) deixa duas sequelas: reponta
+`tcp_wmem.data` para `x-4` (a leitura seguinte do `/proc` mostra palavras de
+outro lugar) e sobrescreve a palavra em `x-4` com `tcp_wmem_data-4`. No fluxo
+staged do 3930BR AEH os `kread2` correm em `CFG.per_cpu_offset`,
+`rq0+CFG.rq_curr` e `curr+0x3bc`; o primeiro corrompe o vizinho
+`0xc07652ec` (`__per_cpu_offset[0]-4`). Esse vizinho **não é restaurado**:
+o valor original não é derivável com segurança do vmlinux (é BSS/zerado no
+arquivo, mas o runtime pode tê-lo alterado) e a escrita de valor 0/pequeno
+via GhostLock (`srpatch w 0xc07652ec 0`) é conhecida como insegura (reboot).
+Não tente restaurá-lo; o reboot limpa a memória do kernel.
+
+O que é restaurado automaticamente: `tools/roku_after_root.sh` executa
+`restore_tcpwmem` depois do `sroot_tool` (nenhum GhostLock/kread2 ocorre
+depois: `step grsec_lock` usa `--no-prim` e `sroot_tool` só escreve sysctls) e
+antes de subir manager/SSH. Se `target.env` tiver `tcp_wmem_data` e
+`tcp_wmem_ptr` (hex32 não zero), o script roda:
+
+1. `srpatch w <tcp_wmem_data> <tcp_wmem_ptr>` — GhostLock grava o ponteiro
+   original, mas o efeito colateral grava `tcp_wmem_data-4` em
+   `sysctl_tcp_wmem[0]` (`tcp_wmem_ptr`);
+2. escreve `4096 16384 4194304` em `/proc/sys/net/ipv4/tcp_wmem`, fazendo o
+   handler do kernel reescrever os três inteiros em `sysctl_tcp_wmem[]`.
+
+O `after.log` registra `TCPWMEM restore ptr addr=... ptr=...`, o `rc` do
+`srpatch w`, o `rc` da escrita do sysctl e os valores finais de `tcp_wmem` e
+`tcp_rmem`. `/proc/sys/net/ipv4/tcp_rmem` não é tocado. Para o 3930BR AEH o
+`tcp_wmem_ptr` foi conferido no vmlinux AEH (campo em `0xc0799950` contém
+`0xc076a09c`) e o resultado na TV foi `tcp_wmem=4096 16384 4194304` e
+`tcp_rmem=4096 87380 699040`, sem freeze do YouTube (issue #13). Outros
+alvos ainda não têm `tcp_wmem_ptr` no `kernels.json` e fazem skip; para
+habilitá-los, derive o ponteiro original do respectivo vmlinux (`ctl_table
+tcp_wmem` + campo `data`) e adicione o campo de topo no alvo. Observação:
+operações posteriores que chamem `srpatch r`/`gx_bind_soft read`/`kread2`
+reintroduzem a corrupção; o manager não chama `kread2` no boot normal, mas
+evite `srpatch r` em sessão já mitigada sem rodar a restauração de novo.
 
 ## 3. Regra de seleção (para instalador e exploit)
 

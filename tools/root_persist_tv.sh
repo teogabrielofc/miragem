@@ -255,6 +255,11 @@ validate_target_env_file() {
         if (!(ts > 0 && ts <= po)) exit 1
         if (!(th >= 4096 && th <= 65536)) exit 1
         t = th; while (t > 1) { if (t % 2 != 0) exit 1; t = int(t / 2) }
+        twp = val["tcp_wmem_ptr"]
+        if (twp != "") {
+            if (!hx(twp)) exit 1
+            v = hexval(twp); if (!(v >= po && v < 4293918720)) exit 1
+        }
         for (i in addr) { v = hexval(val[addr[i]]); if (!(v >= po && v < 4293918720)) exit 1 }
         for (i in small) { v = hexval(val[small[i]]); if (!(v > 0 && v < 8192)) exit 1 }
         block = hexval(val["grsec_block"]); lock = hexval(val["grsec_lock"])
