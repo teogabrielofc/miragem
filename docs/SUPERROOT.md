@@ -69,7 +69,7 @@ bloqueado.
 ## 1.2 Ativação automática no startup do Miragem
 
 > **Dois métodos, mesmo estado final (v1.0.11):** o app Roku unificado
-> `apps/miragem-roku` (`Miragem 1.2.11`, ParseJSON UAF, sem Ginga) roda o mesmo
+> `apps/miragem-roku` (`Miragem 1.2.12`, ParseJSON UAF, sem Ginga) roda o mesmo
 > `srpatch step grsec_lock --no-prim --allow-lock` + `sroot_tool` dentro de
 > `/tmp/appx/after_root.sh` após o `rootagent_clean` destacado, e sobe
 > `miragemd`+SSH; o método Ginga continua usando `tools/miragem_bootstrap.sh`/
@@ -101,7 +101,7 @@ multi-app/NDK depende do superroot e, quando o Miragem inicia, reaplica
 somente apps já instalados no registro (não instala NDK automaticamente). O uso manual abaixo (§3) continua disponível para diagnóstico e
 validação passo a passo.
 
-> **Root persistente opcional (Miragem v1.1.2 / Studio 1.1.2, app Roku 1.2.11):** na H536X 15.0.4.5537 (legacy) e 15.3.4.2402
+> **Root persistente opcional (Miragem v1.1.3 / Studio 1.1.3, app Roku 1.2.12):** na H536X 15.0.4.5537 (legacy) e 15.3.4.2402
 > (runtime-config/experimental), `tools/root_persist.sh` instala um hook de
 > boot V2 validado em reboot real que sobe root/superroot/manager/SSH e
 > reaplica os apps do registro automaticamente após reboot; o estado do grsec
@@ -393,5 +393,5 @@ O `tools/install_manager.sh` instala também `mqfd`, `ecp` e os dois helpers em
 Desligar o grsecurity reduz a proteção do aparelho — use só na **sua** TV,
 para pesquisa. Nada disso persiste no boot (o root persistente V2 opcional é
 uma automação separada que reaplica o superroot a cada boot na H536X
-15.0.4.5537 e 15.3.4.2402 — Miragem v1.1.2/Studio 1.1.2, app Roku 1.2.11; ver
+15.0.4.5537 e 15.3.4.2402 — Miragem v1.1.3/Studio 1.1.3, app Roku 1.2.12; ver
 [`PERSISTENCE.md`](PERSISTENCE.md)) e nada é redistribuído.

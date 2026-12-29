@@ -10,8 +10,8 @@ editar `kernels.json`/scripts à mão. Funciona em TV com **dev mode** e app dev
 > própria TV**, com aviso e dev mode. O Studio **não faz flash, MTD write,
 > U-Boot, update nem reboot**; no fluxo padrão root/superroot são por sessão
 > (não rode se não aceitar o risco de reiniciar/perder a sessão). A persistência
-> opcional V2 (`tools/root_persist.sh`, H536X 15.0.4.5537, Miragem v1.1.2/Studio
-> 1.1.2, app Roku 1.2.11) é separada e também não altera firmware; veja
+> opcional V2 (`tools/root_persist.sh`, H536X 15.0.4.5537, Miragem v1.1.3/Studio
+> 1.1.3, app Roku 1.2.12) é separada e também não altera firmware; veja
 > [`PERSISTENCE.md`](PERSISTENCE.md).
 
 ## Fluxo no PC/Android
@@ -123,7 +123,7 @@ editar `kernels.json`/scripts à mão. Funciona em TV com **dev mode** e app dev
   `srpatch` musl (fix de `.bss`: `CFG`/`FEATS` via `mmap`; dança isolada em
   filho para `step`/restore), root/chroot-escape com `gx_bind_soft` staged,
   superroot (`step grsec_lock` 1→0 + `sroot_tool` 12 flags + efeitos reais
-  mount/proc/dmesg/chmod/mknod/unix/shmat), fluxo padrão do app 1.2.11
+  mount/proc/dmesg/chmod/mknod/unix/shmat), fluxo padrão do app 1.2.12
   (dinâmica → GhostLock → manager 8090/SSH 22/2222) e persistência V2
   `MODE=experimental` em 2 reboots controlados (depois desativada com hook
   original restaurado). O app usa janela quieta `quietTicks=100` no AEH; não
@@ -141,7 +141,7 @@ editar `kernels.json`/scripts à mão. Funciona em TV com **dev mode** e app dev
   [`PARSEJSON-UAF.md`](PARSEJSON-UAF.md) §5.
 - Não há flash/MTD write/update/reboot pelo Studio; no fluxo padrão
   root/superroot somem no reboot. O root persistente V2 opcional (`tools/root_persist.sh`,
-  H536X 15.0.4.5537, Miragem v1.1.2/Studio 1.1.2; app Roku 1.2.11) restaura root/superroot/manager/SSH no boot — veja
+  H536X 15.0.4.5537, Miragem v1.1.3/Studio 1.1.3; app Roku 1.2.12) restaura root/superroot/manager/SSH no boot — veja
   [`PERSISTENCE.md`](PERSISTENCE.md).
 - Testes unitários no Windows: `npm test` (inclui paridade H536X/Semp e
   geração de zip/runtime-config/test-result; sem fixtures reais os 2 testes de

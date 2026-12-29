@@ -172,7 +172,7 @@ Artefatos (ver relatório da rodada): `tools/miragem-privacy.arm` /
 `apps/miragem-roku/bin/miragem-privacy` (ELF32 ARM estático),
 `tools/miragemd.arm` / `apps/miragem-roku/bin/miragemd`,
 `apps/miragem-roku/dist/miragem-roku.zip` e
-`studio/www/resources/miragem-roku.zip` (app 1.2.11).
+`studio/www/resources/miragem-roku.zip` (app 1.2.12).
 
 ## 8. Validação na TV (H536X / PTV24G5YR2CP, OS 15.3.4.2402, kernel 4.9.118)
 

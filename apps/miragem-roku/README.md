@@ -1,3 +1,5 @@
+> **Novidades 1.2.12 — alias 3940RW2 e catálogo normal:** aceita o alias de modelo **3940RW2** no alvo **3940x2-16.0.4.853** (mesma build `E4H.04E00853A`, kernel `4.9.185-grsec` e símbolos do 3940X2/3940BR2; issue #16, não validado separadamente no hardware) e passa a considerar o **3941X** `3941x-16.0.4.853` como alvo normal (5 alvos normais, 6 no total; apenas 4850X segue experimental).
+>
 > **Novidades 1.2.11 — Miragem Privacy ELF integrado:** linha **Miragem Privacy (ELF nativo)** em Ajustes (status ativo/limitado/desligado/parcial/erro/legado, Ativar/Desativar e restaurar, refresh, confirmação PT/EN) usando `GET/POST /api/privacy`; `/api/persistence` reporta `mode=elf/legacy`, `elf`, `config`, `legacy`. O ZIP inclui `bin/miragem-privacy` (ELF ARM estático), `bin/miragemd` novo e `after_root.sh`/legacy com `privacy_boot_autostart` (config `/nvram/miragem/autostart.conf`, allowlist, migração legada, sem `privacy.sh` no boot novo). Bundle rootpersist V2 passa a 31 arquivos. O app Roku Privacy separado deixa de ser necessário.
 >
 # Miragem — canal Roku unificado (instalador + manager, BrightScript/SceneGraph)
@@ -191,7 +193,7 @@ atualize outras TVs para 16.x.
 ## Estrutura
 
 ```
-manifest                        título Miragem 1.2.11, ícones/splash, splash_color #E7D2D8
+manifest                        título Miragem 1.2.12, ícones/splash, splash_color #E7D2D8
 source/main.brs                 entrypoint (roSGScreen → MiragemScene; shims SGDEX)
 components/MiragemScene.xml/.brs UI manager + instalador (5 abas: Início, Sistema, Controle, Loja, Ajustes)
 components/MiragemRow.xml/.brs  linha de lista focável

@@ -256,10 +256,10 @@ test('zip local do app (quando presente): 1.2.10 preservado e contem MiragemScen
   const manifest = dec.decode(files['manifest']);
   assert.match(manifest, /major_version=1/);
   assert.match(manifest, /minor_version=2/);
-  assert.match(manifest, /build_version=11/, 'app deve continuar 1.2.11');
+  assert.match(manifest, /build_version=12/, 'app deve continuar 1.2.12');
   const brs = dec.decode(files['components/MiragemScene.brs']);
   assert.equal(brs, read(BRS_REL), 'ZIP deve conter o MiragemScene.brs atual');
-  assert.ok(brs.includes('m.appVersion = "1.2.11"'));
+  assert.ok(brs.includes('m.appVersion = "1.2.12"'));
   for (const f of ['discovery_class.json', 'discovery_split.json', 'discovery_fake_lib.json', 'discovery_fake_libc.json']) {
     assert.ok(files[f] && files[f].length > 100, 'ZIP contem ' + f);
   }

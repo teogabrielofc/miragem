@@ -278,14 +278,14 @@ test('loja: slots seguros (exclui protegidos/visiveis/volateis/dev), estado de a
   assert.equal(r403.errorKey, 'storeErr403');
 });
 
-test('UI/wiring Studio 1.1.2: aba Loja, wizard passo 6 com persistencia/Privacy, card no Manager', () => {
+test('UI/wiring Studio 1.1.3: aba Loja, wizard passo 6 com persistencia/Privacy, card no Manager', () => {
   const html = read('studio/www/index.html');
   const app = read('studio/www/app.js');
   const pkg = JSON.parse(read('studio/package.json'));
   const guides = read('studio/www/core/guides.js');
-  assert.equal(pkg.version, '1.1.2');
-  assert.ok(guides.includes("APP_VERSION = '1.1.2'"));
-  assert.ok(guides.includes("MIRAGEM_APP_VERSION = '1.2.11'"));
+  assert.equal(pkg.version, '1.1.3');
+  assert.ok(guides.includes("APP_VERSION = '1.1.3'"));
+  assert.ok(guides.includes("MIRAGEM_APP_VERSION = '1.2.12'"));
   assert.ok(html.includes('data-view="store"'));
   assert.ok(html.includes('id="view-store"'));
   assert.ok(html.includes('id="store-list"'));
@@ -329,8 +329,8 @@ test('UI/wiring Studio 1.1.2: aba Loja, wizard passo 6 com persistencia/Privacy,
     assert.ok(ar.includes('/nvram/miragem/bin/miragem-privacy'));
   }
   // versao C/Android bump ja no working tree
-  assert.match(read('studio/android/app/build.gradle'), /versionCode 15/);
-  assert.match(read('studio/android/app/build.gradle'), /versionName "1\.1\.2"/);
+  assert.match(read('studio/android/app/build.gradle'), /versionCode 16/);
+  assert.match(read('studio/android/app/build.gradle'), /versionName "1\.1\.3"/);
 });
 
 test('Privacy ELF: /api/privacy status/acoes e fallback /api/persistence (manager antigo)', async () => {

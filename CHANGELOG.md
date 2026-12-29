@@ -4,6 +4,15 @@ Formato inspirado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 O projeto usa versionamento semântico; cada tag `vX.Y.Z` deste repositório
 corresponde a um estado testado no H536X (Roku OS 15.0.4.5537).
 
+## v1.1.3 — app Roku 1.2.12 + Studio 1.1.3 (2026-12-29)
+
+- **Studio 1.1.3 (Android `versionCode 16`/`versionName 1.1.3`):** embute o app Roku **1.2.12** (`studio/www/resources/miragem-roku.zip`, 3.526.668 B, md5 `e098ed09786d8d0fc6c119c40a3b1389`, SHA256 `c37f243f227b36b3952b764b1b5e1594ff10523def34e19ea29ff133c376087d`); `APP_VERSION=1.1.3`, `MIRAGEM_APP_VERSION=1.2.12`; fallbacks de versão (`native.js`), plugin Android e testes atualizados.
+- **Issue #16 (3940RW2 + relatório do Studio):** alias explícito de modelo `3940RW2` adicionado ao alvo já validado `3940x2-16.0.4.853` (`E4H.04E00853A`, `4.9.185-grsec`, mesmos `_stext`/`rb_erase`/`current_chrooted`; não validado separadamente nesse número de modelo) em `kernels.json`, alvos gerados, bundle app/Studio, site e testes/docs. O relatório de não-match do Studio agora mostra o alvo mais próximo por kernel/arch/os/build e a divergência de modelo, e o fallback evita log duplicado de falha.
+- **App Roku 1.2.12:** `build_version=12` (major 1/minor 2), `m.appVersion = "1.2.12"`; catálogo com **6 alvos, 5 normais** (H536X 15.0.4.5537, H536X 15.3.4.2402, 3940X2/3940BR2/3940RW2 16.0.4.853, 3930BR/3930X 16.0.4.853, 3941X 16.0.4.853) e apenas **4850X 16.0.4.853 experimental** fora do catálogo normal.
+- **PR #12/#14/#15 agora lançados:** 3930X/matcher loop e verificação de todos os alvos de kernel (PR #12); helper com `task->nsproxy=init_nsproxy` e persistência aceitando `/nvram` ext4 (PR #14); **3941X promovido ao catálogo normal** e metadados/validação de alvo ampliados (PR #15).
+- **Correções 1.1.2/1.1.1 já incluídas:** root persistente V2 (detecção por capacidade, Privacy ELF nativo, `GET/POST /api/privacy`, `/nvram/miragem/autostart.conf`), Loja GitHub, correção do downgrade de app do Studio 1.1.1 em 16.0.4 e `Control by mobile apps`/403 em `/query/apps`.
+- **Artefatos/testes:** app ZIP `miragem-roku.zip` 3.526.668 B md5 `e098ed09786d8d0fc6c119c40a3b1389` SHA256 `c37f243f227b36b3952b764b1b5e1594ff10523def34e19ea29ff133c376087d` (74 arquivos, manifesto `build_version=12`); Windows/Android da release v1.1.3 com tamanhos/SHA256 publicados na release e docs; `python3 tools/test_fallback_kernel.py`, `python3 tools/test_release_split.py`, `npm run check` (`build_site`/`build`/`check_site`), `node tools/test_installer.mjs dist/installer.html` e testes Studio (**90 pass/1 skip/0 fail** no Linux) verdes; site/dist regenerados.
+
 ## v1.1.2 — app Roku 1.2.11 + Studio 1.1.2 (2026-12-27)
 
 - **Studio 1.1.2 (Android `versionCode 15`/`versionName 1.1.2`):** passa a embutir o app Roku **1.2.11** (`studio/www/resources/miragem-roku.zip`, 3.613.949 B, md5 `5106eb3c65fbd58c17b1efdec0c0c0ad`), corrigindo o downgrade automático que o Studio 1.1.1 (release v1.1.1, embutido 1.2.10) fazia em TVs OS 16.0.4. `APP_VERSION=1.1.2`, `MIRAGEM_APP_VERSION=1.2.11`.

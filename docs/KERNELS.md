@@ -5,7 +5,7 @@ O arquivo de dados é **`kernels.json`** (raiz do repositório).
 
 O Miragem roda no **Roku OS 15.0.4/15.3.4/16.0.4** por dois caminhos: em **TVs
 Roku com Ginga/DTV Play** (fluxo original) e, **sem Ginga**, pelo app Roku
-**ParseJSON UAF** (`miragem-roku.zip`, `Miragem 1.2.11`, dev mode/sideload). O
+**ParseJSON UAF** (`miragem-roku.zip`, `Miragem 1.2.12`, dev mode/sideload). O
 registro (`kernels.json`, 6 alvos) tem entradas verificadas na TV para o
 **H536X / Philco PTV24G5YR2CP** (kernel **4.9.118 ARMv7** sem KASLR):
 **15.0.4.5537** (build `G1G.04E05537A`, caminho legacy 1.2.0) e **15.3.4.2402**
@@ -16,10 +16,10 @@ persistência V2 runtime-config/experimental); para o **Roku Express 4K
 `stamp_mode=classic`/16 B) validação completa em root/superroot/escape/reboot;
 para o **Roku Express 3930BR/3930X** em **16.0.4.853** (`AEH.04E00853A`,
 `4.9.185-grsec`, `stamp_mode=classic` + `stamp_shift=0`) validação completa
-(read/root/chroot-escape/superroot, fluxo padrão do app 1.2.11 e persistência
+(read/root/chroot-escape/superroot, fluxo padrão do app 1.2.12 e persistência
 V2 `MODE=experimental` em 2 reboots controlados); e para o **Roku Express 4K+
 3941X** em **16.0.4.853** (`CRH.04E00853A`, `4.9.185-grsec`) validação completa
-(read/root/chroot-escape/superroot, fluxo do app 1.2.11 e persistência V2 em 2
+(read/root/chroot-escape/superroot, fluxo do app 1.2.12 e persistência V2 em 2
 reboots controlados); o **Roku Ultra 4850X/4850R** (`G6H.04E00853A`) segue como
 alvo **experimental**, fora do catálogo normal (ver §2). Outras builds entram como novas
 entradas em `kernels.json` (basta portar o GhostLock — `docs/PORTING.md`, com
@@ -27,8 +27,8 @@ autoport via uid 501); até lá, o app/instalador deve recusar o GhostLock em
 kernel desconhecido (e o app ParseJSON abre o fallback uid 501 `u501sh` 2223
 para coleta/port).
 
-> O root persistente pós-boot V2 (**Miragem v1.1.2 / Studio 1.1.2 — em
-> app Roku 1.2.11)** foi validado em reboot real na H536X 15.0.4.5537
+> O root persistente pós-boot V2 (**Miragem v1.1.3 / Studio 1.1.3 — em
+> app Roku 1.2.12)** foi validado em reboot real na H536X 15.0.4.5537
 > (`4.9.118`/`04E05537A`, `MODE=validated` **GhostLock v1 legacy**) e na
 > **H536X 15.3.4.2402** (`4.9.118`/`34E02402A`, `MODE=experimental`
 > runtime-config com `target.env` v2); `boot.sh` valida kernel/build/MD5 e
@@ -330,7 +330,7 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   `srpatch step grsec_lock --no-prim --allow-lock` (1→0) + `sroot_tool` 12
   flags (`bad=0`) + efeitos reais `mount(tmpfs)`, `mount(proc)`, `dmesg/klogctl`,
   `chmod`, `mknod`, socket `AF_UNIX` bind/connect e `shmget`/`shmat`; manager
-  `restore` → `apply/lock/0xc0765564` revalidado; **fluxo padrão do app 1.2.11**
+  `restore` → `apply/lock/0xc0765564` revalidado; **fluxo padrão do app 1.2.12**
   (ZIP final via portal → descoberta dinâmica → GhostLock → `after_root` →
   manager 8090/SSH 22/bindsh 2222; `/api/status` `root=true`,
   `/api/superroot` `active=true findtask=0 lock=0`); **persistência V2
@@ -432,7 +432,7 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
 - **Roku Express 4K+ 3941X (Marlin), OS 16.0.4.853 (build `CRH.04E00853A`,
   kernel `4.9.185-grsec`, armv7 THUMB2, sem KASLR, base `0xc0208000`/
   `_stext=0xc02081c0`) — VALIDADO em dispositivo (2026-12-28), suporte
-  normal (sem `experimental`):** o fluxo do app 1.2.11 via portal (com
+  normal (sem `experimental`):** o fluxo do app 1.2.12 via portal (com
   `autoApplyRoot`) chega a
   read, root, chroot-escape reais (`uid=0`, `pwd=/`, `/proc/1/root -> /`) e
   superroot; a correção de colisão de sufixo no BrightScript permite percorrer
@@ -462,7 +462,7 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
 - `kernels.json` é a **fonte de verdade** para novas builds; o bloco
   `superroot` (base do grsec + `grsec_lock` + flags + `lock_optional`) é
   **obrigatório** junto com os offsets do root.
-- O app Roku 1.2.11 seleciona o alvo por kernel/build e **sempre** grava/instala
+- O app Roku 1.2.12 seleciona o alvo por kernel/build e **sempre** grava/instala
   `target.env`/`target.json` do alvo escolhido: na H536X 15.0.4.5537 usa o v1
   legacy (`ghostlock_version=1`, sem campos v2) + binários/`after_root.sh`
   legacy 1.2.0; na H536X 15.3.4.2402 gera o v2 (`ghostlock_version=2` + os 5
@@ -474,7 +474,7 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   (`K_INIT_CRED`, `K_TCPWMEM_DATA`, ...). Trocar a tabela exige recompilar o
   RLD; ainda **não** existe um passo de build que leia `kernels.json`
   automaticamente para gerar o binário.
-- **App Roku `Miragem 1.2.11` (ParseJSON UAF):** depois do shell uid 501, o app
+- **App Roku `Miragem 1.2.12` (ParseJSON UAF):** depois do shell uid 501, o app
   confere kernel/build/OS na TV contra `kernels.json` (veja §1.3) e, em
   mismatch, **não roda o GhostLock**; sobe `u501sh` 2223 para o PC coletar/port
   com `tools/fallback_kernel.py`.
@@ -554,7 +554,7 @@ restore` agora repõe `chroot_deny_sysctl=1` por último (antes do
 `grsec_lock=1`), corrigindo o bug que deixava esse flag em 0; validado na TV
 (flags 1, `grsec_lock=1`; manager `apply/lock` reaplicou 0). O `gx_bind_soft`
 glibc staged (`a4eddbe1588da0664505cb1062ed05d8`) continua sendo o fluxo de
-root/escape; o `sroot_tool` idem build. O app Roku 1.2.11 aplica janela quieta
+root/escape; o `sroot_tool` idem build. O app Roku 1.2.12 aplica janela quieta
 `quietTicks=100` para alvos `stamp_shift=0`: durante ~40 s após lançar o
 `gx_bind_soft esc` ele não executa `Val()/system()` de polling (cada poll
 gerava forks/execs que perturbavam o timing do GhostLock staged no AEH e
