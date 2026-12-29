@@ -86,6 +86,8 @@ mostram esse diagnóstico, o estado real (`hook`, `ENABLED`, `attempts`,
 
 ## 2. Bundle V2 portátil (31 arquivos)
 
+O gate de mecanismo aceita `/nvram` em **yaffs** (legado) ou **ext4** (ex.: 3941X/CRH); o hook é um arquivo comum.
+
 O bundle fica em `/nvram/miragem/rootpersist/` e é montado **na TV** pelo app
 1.2.11 (`pkg:/bin` + `pkg:/data` ou `/nvram/incoming/dev.zip`) ou pelo PC
 (`tools/root_persist.sh`, que lê o app `miragem-roku.zip`); os dois caminhos

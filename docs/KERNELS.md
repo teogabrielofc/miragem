@@ -425,23 +425,29 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   persistência; não reivindicar superroot.
 - **Roku Express 4K+ 3941X (Marlin), OS 16.0.4.853 (build `CRH.04E00853A`,
   kernel `4.9.185-grsec`, armv7 THUMB2, sem KASLR, base `0xc0208000`/
-  `_stext=0xc02081c0`) — EXPERIMENTAL / fora do catálogo normal
-  (`experimental: true`, alvo `3941x-16.0.4.853`):** validado em read, root e
-  escape de chroot com um GhostLock dance por processo (`dance_mode=helper`,
-  `stamp_mode=classic`; neste kernel o segundo dance no mesmo processo retorna
-  leituras stale, então o modo inline é inutilizável e o helper é obrigatório).
-  Os 23 offsets e o bloco `superroot` (`grsec_block=0xc07b84d4`,
+  `_stext=0xc02081c0`) — VALIDADO em dispositivo (2026-12-28), mantido
+  `experimental: true`/fora do catálogo normal neste PR até revisão do
+  mantenedor:** o fluxo do app 1.2.11 via portal (com `autoApplyRoot`) chega a
+  read, root, chroot-escape reais (`uid=0`, `pwd=/`, `/proc/1/root -> /`) e
+  superroot; a correção de colisão de sufixo no BrightScript permite percorrer
+  todos os alvos de `kernels.json`, e o helper agora grava
+  `task->nsproxy=init_nsproxy` antes de `task->fs=init_fs` (namespace de mount
+  igual ao `/proc/1`). `dance_mode=helper` continua obrigatório (um GhostLock
+  dance por processo; o segundo dance in-process retorna leituras stale). Os 23
+  offsets e o bloco `superroot` (`grsec_block=0xc07b84d4`,
   `grsec_lock=0xc07b8530`, `ghost_buf=0xc07c3b90` placeholder) foram derivados
-  estaticamente pelo `tools/fallback_kernel.py` do kernel CRH.04E00853A e
-  conferidos contra os símbolos do kallsyms/rosetta do dispositivo. A
-  validação em dispositivo veio do run local `esc2` (processo helper, um dance
-  por processo); o caminho `dance_mode=helper` do upstream ainda não foi
-  reexecutado ponta a ponta neste alvo. **Superroot (`grsec_lock` + 12 flags),
-  `task_nsproxy` e persistência de boot NÃO validados** (helper nsproxy
-  anterior saiu com exit 127);
-  `superroot.verified` vazio e `lock_optional: false`. Nenhum firmware,
-  identificador de dispositivo ou chave; não reivindicar superroot/persistência
-  até um run aprovado no dispositivo.
+  pelo `tools/fallback_kernel.py` do kernel `CRH.04E00853A`. Superroot
+  validado com `grsec_lock=0` + 12 flags (`bad=0`) e efeitos reais
+  `mount(tmpfs)`, `mount(proc)`, `dmesg/klogctl`, `chmod`, `mknod`, `unix
+  bind/connect`, `shmget/shmat` e `sysctl`; manager `restore` + `apply/races`
+  revalidados (`lock_optional: false`). Persistência V2 `MODE=experimental`
+  validada em 2 reboots controlados (hook `/nvram/SharedObjectNumPages`,
+  `attempts=0`, root/superroot/manager/SSH sobem automaticamente; o gate de
+  persistência aceita `/nvram` ext4 além de yaffs). `verified:
+  ["read","root","chroot-escape","superroot"]` e `superroot.verified:
+  ["mount","proc","dmesg","chmod","mknod","unix","shmat","sysctl"]`. Nenhum
+  firmware, identificador de dispositivo ou chave no PR.
+
 - **H536X 15.3.4.2402 (build `DDG.34E02402A`):** validado em root,
   superroot, escape de chroot e root persistente V2 runtime-config em reboot
   real (manager 8090/SSH 22/2222, `attempts=0`, hook restaurado/desativado);

@@ -592,9 +592,10 @@
       "verified": [
         "read",
         "root",
-        "chroot-escape"
+        "chroot-escape",
+        "superroot"
       ],
-      "note": "Roku Express 4K+ 3941X (Marlin), Roku OS 16.0.4.853 build CRH.04E00853A, kernel 4.9.185-grsec ARMv7 THUMB2 sem KASLR (imagem base 0xc0208000, _stext=0xc02081c0). Offsets/flags derivados estaticamente pelo tools/fallback_kernel.py do kernel CRH.04E00853A e conferidos contra os simbolos do kallsyms/rosetta do dispositivo; ghost_buf=0xc07c3b90 e placeholder alinhado. Escopo de validacao honesto: read, root e escape de chroot validados no 3941X com um GhostLock dance por processo (dance_mode=helper obrigatorio; o segundo dance no mesmo processo retorna leituras stale). Superroot (grsec_lock + 12 flags ghroot), task_nsproxy e persistencia de boot NAO validados (helper nsproxy anterior saiu com exit 127); superroot.verified vazio, lock_optional=false e experimental=true (fora do catalogo normal do instalador); nao afirmar superroot/persistencia ate um run aprovado no dispositivo. Sem firmware, identificador de dispositivo ou chave.",
+      "note": "Validado no 3941X em 2026-12-28 via app 1.2.11 (autoApplyRoot): read, root e chroot-escape reais (uid=0, pwd=/, /proc/1/root -> /) com dance_mode=helper (um GhostLock dance por processo; o segundo dance in-process retorna leituras stale) e task->nsproxy=init_nsproxy antes de task->fs=init_fs. Superroot validado: grsec_lock=0 e 12 flags (bad=0), efeitos reais mount(tmpfs), mount(proc), dmesg/klogctl, chmod, mknod, unix bind/connect, shmget/shmat e sysctl; manager restore + apply/races revalidados. Persistencia V2 experimental validada em 2 reboots controlados (hook /nvram/SharedObjectNumPages, attempts=0, root/superroot/manager/SSH; /nvram ext4 aceito no gate). lock_optional=false (modo por corridas); superroot.verified preenchido. Offsets/flags derivados pelo tools/fallback_kernel.py do CRH.04E00853A. Alvo mantido experimental ate revisao do mantenedor; sem firmware/identificador de dispositivo.",
       "offsets": {
         "_stext": "0xc02081c0",
         "init_cred": "0xc07c3b98",
@@ -672,9 +673,18 @@
           "tpe_restrict_all",
           "grsec_lock"
         ],
-        "verified": [],
+        "verified": [
+          "mount",
+          "proc",
+          "dmesg",
+          "chmod",
+          "mknod",
+          "unix",
+          "shmat",
+          "sysctl"
+        ],
         "lock_optional": false,
-        "note": "Offsets/flags derivados estaticamente pelo tools/fallback_kernel.py do kernel CRH.04E00853A e conferidos contra os simbolos do kallsyms/rosetta do dispositivo. Escopo de validacao honesto: read, root e escape de chroot validados no 3941X via helper (dance_mode=helper, um GhostLock dance por processo; o segundo dance in-process retorna leituras stale). Superroot (grsec_lock e as 12 flags ghroot), task_nsproxy e persistencia NAO validados: helper[4] nsproxy saiu com st=32512 (exit 127) e nao deve ser reivindicado. superroot.verified vazio e lock_optional=false; nao afirmar superroot/persistencia ate um run aprovado no dispositivo."
+        "note": "Validado no 3941X em 2026-12-28 via app 1.2.11 (autoApplyRoot): read, root e chroot-escape reais (uid=0, pwd=/, /proc/1/root -> /) com dance_mode=helper (um GhostLock dance por processo; o segundo dance in-process retorna leituras stale) e task->nsproxy=init_nsproxy antes de task->fs=init_fs. Superroot validado: grsec_lock=0 e 12 flags (bad=0), efeitos reais mount(tmpfs), mount(proc), dmesg/klogctl, chmod, mknod, unix bind/connect, shmget/shmat e sysctl; manager restore + apply/races revalidados. Persistencia V2 experimental validada em 2 reboots controlados (hook /nvram/SharedObjectNumPages, attempts=0, root/superroot/manager/SSH; /nvram ext4 aceito no gate). lock_optional=false (modo por corridas); superroot.verified preenchido. Offsets/flags derivados pelo tools/fallback_kernel.py do CRH.04E00853A. Alvo mantido experimental ate revisao do mantenedor; sem firmware/identificador de dispositivo."
       },
       "experimental": true
     }

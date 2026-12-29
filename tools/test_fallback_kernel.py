@@ -268,7 +268,7 @@ def test_ghostlock_split_contract():
     assert t3940.get("hw_models") == [], t3940.get("hw_models")
     assert t3940.get("kernel") == "4.9.185-grsec" and t3940.get("build") == "E4H.04E00853A"
     # 3941X (Marlin): experimental, helper dance, classic stamp, CRH.04E00853A
-    assert t3941.get("experimental") is True and t3941.get("verified") == ["read", "root", "chroot-escape"]
+    assert t3941.get("experimental") is True and t3941.get("verified") == ["read", "root", "chroot-escape", "superroot"]
     assert t3941.get("stamp_mode") == "classic" and t3941.get("dance_mode") == "helper"
     assert t3941.get("model_ids") == ["3941X"] and t3941.get("model_numbers") == ["3941X"]
     assert t3941.get("model_names") == ["ROKU EXPRESS 4K+"] and t3941.get("hw_models") == []
@@ -282,7 +282,7 @@ def test_ghostlock_split_contract():
     sr3941 = t3941["superroot"]
     assert sr3941["grsec_block"] == "0xc07b84d4" and sr3941["grsec_lock"] == "0xc07b8530"
     assert sr3941["flags"]["grsec_lock"] == "0x5c" and len(sr3941["apply"]) == 12
-    assert sr3941.get("verified") == [] and sr3941.get("lock_optional") is False
+    assert sr3941.get("verified") == ["mount", "proc", "dmesg", "chmod", "mknod", "unix", "shmat", "sysctl"] and sr3941.get("lock_optional") is False
     assert isinstance(t3941.get("note"), str) and t3941.get("note")
     # nada de firmware/identificador de dispositivo no registro 3941X
     blob3941 = json.dumps(t3941).lower()

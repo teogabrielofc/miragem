@@ -152,11 +152,12 @@ if [ "$INIT_FOUND" != "none" ]; then
     grep -q 'shared_object_alloc' "$INIT_FOUND" 2>/dev/null && S20_ALLOC=1
 fi
 NVRAM_MOUNT=0; NVRAM_YAFFS=0; NVRAM_RW=0
+# /nvram e yaffs (legado) ou ext4 (ex.: 3941X/CRH); o hook e um arquivo comum.
 if [ -f "$MOUNTS" ]; then
     line=$(grep -E ' /nvram ' "$MOUNTS" 2>/dev/null | head -n 1)
     if [ -n "$line" ]; then
         NVRAM_MOUNT=1
-        case "$line" in *yaffs*) NVRAM_YAFFS=1 ;; esac
+        case "$line" in *yaffs*|*ext4*) NVRAM_YAFFS=1 ;; esac
         case "$line" in *" rw,"*|*" rw "*) NVRAM_RW=1 ;; esac
     fi
 fi

@@ -312,8 +312,8 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   assert.deepEqual(t3941.model_numbers, ['3941X']);
   assert.deepEqual(t3941.model_names, ['ROKU EXPRESS 4K+']);
   assert.deepEqual(t3941.hw_models, []);
-  assert.deepEqual(t3941.verified, ['read', 'root', 'chroot-escape']);
-  assert.deepEqual(t3941.superroot.verified, []);
+  assert.deepEqual(t3941.verified, ['read', 'root', 'chroot-escape', 'superroot']);
+  assert.deepEqual(t3941.superroot.verified, ['mount', 'proc', 'dmesg', 'chmod', 'mknod', 'unix', 'shmat', 'sysctl']);
   assert.equal(t3941.superroot.lock_optional, false);
   assert.equal(t3941.superroot.grsec_block, '0xc07b84d4');
   assert.equal(t3941.superroot.grsec_lock, '0xc07b8530');

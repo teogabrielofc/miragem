@@ -360,8 +360,8 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.ok(t3941Txt.includes('build=CRH.04E00853A') && t3941Txt.includes('_stext=0xc02081c0') && t3941Txt.includes('ghost_buf=0xc07c3b90'));
   const t3941Json = JSON.parse(dec.decode(z['data/targets/3941x-16.0.4.853.json']));
   assert.equal(t3941Json.experimental, true);
-  assert.deepEqual(t3941Json.verified, ['read', 'root', 'chroot-escape']);
-  assert.deepEqual(t3941Json.superroot.verified, []);
+  assert.deepEqual(t3941Json.verified, ['read', 'root', 'chroot-escape', 'superroot']);
+  assert.deepEqual(t3941Json.superroot.verified, ['mount', 'proc', 'dmesg', 'chmod', 'mknod', 'unix', 'shmat', 'sysctl']);
   const binAfter = dec.decode(z['bin/after_root.sh']);
   assert.ok(binAfter.includes('step grsec_lock --no-prim --allow-lock'));
   assert.equal(/step grsec_lock --allow-lock/.test(binAfter), false);

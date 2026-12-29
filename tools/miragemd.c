@@ -1529,7 +1529,8 @@ static int persist_mount_ok(int *mount, int *yaffs, int *rw){
     *mount = *yaffs = *rw = 0;
     if(persist_read_file("/proc/mounts", buf, sizeof buf) != 0) return 0;
     for(line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)){
-        if(strstr(line, " /nvram ") && strstr(line, "yaffs")){
+        /* /nvram pode ser yaffs (legado) ou ext4 (ex.: 3941X/CRH); o hook e um arquivo comum. */
+        if(strstr(line, " /nvram ") && (strstr(line, "yaffs") || strstr(line, "ext4"))){
             *mount = 1; *yaffs = 1;
             if(strstr(line, " rw,") || strstr(line, " rw ")) *rw = 1;
             return 1;
