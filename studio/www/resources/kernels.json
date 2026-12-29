@@ -595,7 +595,7 @@
         "chroot-escape",
         "superroot"
       ],
-      "note": "Validado no 3941X em 2026-12-28 via app 1.2.11 (autoApplyRoot): read, root e chroot-escape reais (uid=0, pwd=/, /proc/1/root -> /) com dance_mode=helper (um GhostLock dance por processo; o segundo dance in-process retorna leituras stale) e task->nsproxy=init_nsproxy antes de task->fs=init_fs. Superroot validado: grsec_lock=0 e 12 flags (bad=0), efeitos reais mount(tmpfs), mount(proc), dmesg/klogctl, chmod, mknod, unix bind/connect, shmget/shmat e sysctl; manager restore + apply/races revalidados. Persistencia V2 experimental validada em 2 reboots controlados (hook /nvram/SharedObjectNumPages, attempts=0, root/superroot/manager/SSH; /nvram ext4 aceito no gate). lock_optional=false (modo por corridas); superroot.verified preenchido. Offsets/flags derivados pelo tools/fallback_kernel.py do CRH.04E00853A. Alvo mantido experimental ate revisao do mantenedor; sem firmware/identificador de dispositivo.",
+      "note": "Validado no 3941X em 2026-12-28 via app 1.2.11 (autoApplyRoot): read, root e chroot-escape reais (uid=0, pwd=/, /proc/1/root -> /) com dance_mode=helper (um GhostLock dance por processo; o segundo dance in-process retorna leituras stale) e task->nsproxy=init_nsproxy antes de task->fs=init_fs. Superroot validado: grsec_lock=0 e 12 flags (bad=0), efeitos reais mount(tmpfs), mount(proc), dmesg/klogctl, chmod, mknod, unix bind/connect, shmget/shmat e sysctl; manager restore + apply/races revalidados. Persistencia V2 experimental validada em 2 reboots controlados (hook /nvram/SharedObjectNumPages, attempts=0, root/superroot/manager/SSH; /nvram ext4 aceito no gate). lock_optional=false (modo por corridas); superroot.verified preenchido. Offsets/flags derivados pelo tools/fallback_kernel.py do CRH.04E00853A. Alvo promovido a suporte normal (experimental removido) apos a validacao; sem firmware/identificador de dispositivo.",
       "offsets": {
         "_stext": "0xc02081c0",
         "init_cred": "0xc07c3b98",
@@ -684,9 +684,8 @@
           "sysctl"
         ],
         "lock_optional": false,
-        "note": "Validado no 3941X em 2026-12-28 via app 1.2.11 (autoApplyRoot): read, root e chroot-escape reais (uid=0, pwd=/, /proc/1/root -> /) com dance_mode=helper (um GhostLock dance por processo; o segundo dance in-process retorna leituras stale) e task->nsproxy=init_nsproxy antes de task->fs=init_fs. Superroot validado: grsec_lock=0 e 12 flags (bad=0), efeitos reais mount(tmpfs), mount(proc), dmesg/klogctl, chmod, mknod, unix bind/connect, shmget/shmat e sysctl; manager restore + apply/races revalidados. Persistencia V2 experimental validada em 2 reboots controlados (hook /nvram/SharedObjectNumPages, attempts=0, root/superroot/manager/SSH; /nvram ext4 aceito no gate). lock_optional=false (modo por corridas); superroot.verified preenchido. Offsets/flags derivados pelo tools/fallback_kernel.py do CRH.04E00853A. Alvo mantido experimental ate revisao do mantenedor; sem firmware/identificador de dispositivo."
-      },
-      "experimental": true
+        "note": "Validado no 3941X em 2026-12-28 via app 1.2.11 (autoApplyRoot): read, root e chroot-escape reais (uid=0, pwd=/, /proc/1/root -> /) com dance_mode=helper (um GhostLock dance por processo; o segundo dance in-process retorna leituras stale) e task->nsproxy=init_nsproxy antes de task->fs=init_fs. Superroot validado: grsec_lock=0 e 12 flags (bad=0), efeitos reais mount(tmpfs), mount(proc), dmesg/klogctl, chmod, mknod, unix bind/connect, shmget/shmat e sysctl; manager restore + apply/races revalidados. Persistencia V2 experimental validada em 2 reboots controlados (hook /nvram/SharedObjectNumPages, attempts=0, root/superroot/manager/SSH; /nvram ext4 aceito no gate). lock_optional=false (modo por corridas); superroot.verified preenchido. Offsets/flags derivados pelo tools/fallback_kernel.py do CRH.04E00853A. Alvo promovido a suporte normal (experimental removido) apos a validacao; sem firmware/identificador de dispositivo."
+      }
     }
   ]
 }

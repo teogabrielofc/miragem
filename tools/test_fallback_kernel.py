@@ -267,8 +267,8 @@ def test_ghostlock_split_contract():
     assert t3940.get("model_names") == ["ROKU EXPRESS 4K"], t3940.get("model_names")
     assert t3940.get("hw_models") == [], t3940.get("hw_models")
     assert t3940.get("kernel") == "4.9.185-grsec" and t3940.get("build") == "E4H.04E00853A"
-    # 3941X (Marlin): experimental, helper dance, classic stamp, CRH.04E00853A
-    assert t3941.get("experimental") is True and t3941.get("verified") == ["read", "root", "chroot-escape", "superroot"]
+    # 3941X (Marlin): normal catalog (no experimental), helper dance, classic stamp, CRH.04E00853A
+    assert not t3941.get("experimental") and t3941.get("verified") == ["read", "root", "chroot-escape", "superroot"]
     assert t3941.get("stamp_mode") == "classic" and t3941.get("dance_mode") == "helper"
     assert t3941.get("model_ids") == ["3941X"] and t3941.get("model_numbers") == ["3941X"]
     assert t3941.get("model_names") == ["ROKU EXPRESS 4K+"] and t3941.get("hw_models") == []

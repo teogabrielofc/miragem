@@ -299,8 +299,8 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   assert.equal(t4850.offsets.ghost_buf, '0xc0a17b70');
   assert.equal(t4850.offsets.panic_on_oops, '0xc0a4f76c');
   assert.equal(t4850.offsets.init_nsproxy, '0xc0a17f1c');
-  // 3941X (Marlin): experimental, helper dance, classic stamp, CRH.04E00853A
-  assert.equal(t3941.experimental, true);
+  // 3941X (Marlin): normal catalog (no experimental), helper dance, classic stamp, CRH.04E00853A
+  assert.equal(Boolean(t3941.experimental), false);
   assert.equal(t3941.ghostlock_version, 2);
   assert.equal(t3941.stamp_mode, 'classic');
   assert.equal(t3941.dance_mode, 'helper');

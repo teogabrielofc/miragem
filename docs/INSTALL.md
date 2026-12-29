@@ -98,7 +98,7 @@ sufixo `04E00853A`, então o match exige o build completo. Veja `KERNELS.md`
 Release: <https://github.com/teogabrielofc/miragem/releases/tag/v1.1.2>
 (fallback: <https://github.com/teogabrielofc/miragem/releases/latest>)
 
-> **Novidades 1.1.2:** Studio 1.1.2 embute o app Roku 1.2.11 (corrige o downgrade automático do Studio 1.1.1 em TVs 16.0.4); app 1.2.11 traz Privacy ELF nativo em Ajustes e root persistente V2; alvos 3930BR/3930X e 3940X2 16.0.4.853 validados e 4850X/3941X experimentais fora do catálogo normal.
+> **Novidades 1.1.2:** Studio 1.1.2 embute o app Roku 1.2.11 (corrige o downgrade automático do Studio 1.1.1 em TVs 16.0.4); app 1.2.11 traz Privacy ELF nativo em Ajustes e root persistente V2; alvos 3930BR/3930X, 3940X2 e 3941X 16.0.4.853 validados; 4850X experimental fora do catálogo normal.
 
 | Item | Link direto (v1.1.2) / origem | Observação |
 |---|---|---|

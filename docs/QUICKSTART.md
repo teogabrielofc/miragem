@@ -11,7 +11,7 @@ mesmo estado na TV (**root + superroot**, gerenciador `miragemd` na **8090**,
 
 > **Requisitos comuns:** Roku OS **15.0.4** (verificado no H536X / Philco
 > PTV24G5YR2CP, build `15.0.4.5537` `G1G.04E05537A`, kernel Linux 4.9.118
-> ARMv7). **Não atualize para 16.x em TVs sem alvo validado:** no 16.0.4 build 853, 3930BR/3930X e 3940X2/3940BR2 são alvos validados (4850X/3941X experimentais fora do catálogo normal); o Ginga deixa de funcionar em 16.x. O root/superroot valem **por boot**
+> ARMv7). **Não atualize para 16.x em TVs sem alvo validado:** no 16.0.4 build 853, 3930BR/3930X, 3940X2/3940BR2 e 3941X são alvos validados (4850X experimental fora do catálogo normal); o Ginga deixa de funcionar em 16.x. O root/superroot valem **por boot**
 > (nada de flash/MTD/U-Boot/update). O kernel precisa casar com `kernels.json`;
 > em kernel/build desconhecido o app não roda o GhostLock e sobe o fallback
 > **uid 501** (`u501sh` 2223) para o PC coletar/portar com
@@ -459,7 +459,7 @@ descoberta/root; em ambos root/superroot são de sessão.
 
 Miragem v1.1.2 has **two paths** that reach the same state (root + superroot,
 manager 8090, SSH 22, shell 2222) on Roku OS **15.0.4** (verified on H536X /
-PTV24G5YR2CP). **Do not update to 16.x without a validated target** (16.0.4 build 853: 3930BR/3930X and 3940X2/3940BR2 validated; 4850X/3941X experimental; Ginga stops working on 16.x); by default the root does not survive a reboot (optional root persistence V2 on H536X 15.0.4.5537: Miragem v1.1.2 / Studio 1.1.2, see [`PERSISTENCE.md`](PERSISTENCE.md); app Roku 1.2.11 unchanged).
+PTV24G5YR2CP). **Do not update to 16.x without a validated target** (16.0.4 build 853: 3930BR/3930X, 3940X2/3940BR2 and 3941X validated; 4850X experimental; Ginga stops working on 16.x); by default the root does not survive a reboot (optional root persistence V2 on H536X 15.0.4.5537: Miragem v1.1.2 / Studio 1.1.2, see [`PERSISTENCE.md`](PERSISTENCE.md); app Roku 1.2.11 unchanged).
 
 - **Path A — Miragem Studio + Roku app `miragem-roku.zip` (ParseJSON UAF, no
   Ginga):** works on TVs in developer mode (also outside Brazil / without

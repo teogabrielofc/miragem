@@ -1,6 +1,6 @@
 # Miragem — app/canal Roku (SceneGraph + BrightScript) — instalador + manager
 
-> **Nota 1.1.2 (2026-12-27):** o app atual é o **1.2.11** (Privacy ELF integrado em Ajustes, `GET/POST /api/privacy`, root persistente V2, janela quieta no 3930BR AEH; alvos 3930BR/3940X2 16.0.4.853 validados e 4850X/3941X experimentais fora do catálogo normal). Este documento consolida o histórico até 1.2.8/Studio 1.0.11; para a release atual veja `README.md`, `CHANGELOG.md` e `docs/PRIVACY.md`.
+> **Nota 1.1.2 (2026-12-27):** o app atual é o **1.2.11** (Privacy ELF integrado em Ajustes, `GET/POST /api/privacy`, root persistente V2, janela quieta no 3930BR AEH; alvos 3930BR/3940X2/3941X 16.0.4.853 validados e 4850X experimental fora do catálogo normal). Este documento consolida o histórico até 1.2.8/Studio 1.0.11; para a release atual veja `README.md`, `CHANGELOG.md` e `docs/PRIVACY.md`.
 
 
 **Status (atualizado 2026-12-22):** app unificado **instalador + manager** em

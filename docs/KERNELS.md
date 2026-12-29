@@ -14,12 +14,14 @@ registro (`kernels.json`, 6 alvos) tem entradas verificadas na TV para o
 persistência V2 runtime-config/experimental); para o **Roku Express 4K
 3940X2/3940BR2** em **16.0.4.853** (`E4H.04E00853A`, `4.9.185-grsec`,
 `stamp_mode=classic`/16 B) validação completa em root/superroot/escape/reboot;
-e para o **Roku Express 3930BR/3930X** em **16.0.4.853** (`AEH.04E00853A`,
+para o **Roku Express 3930BR/3930X** em **16.0.4.853** (`AEH.04E00853A`,
 `4.9.185-grsec`, `stamp_mode=classic` + `stamp_shift=0`) validação completa
 (read/root/chroot-escape/superroot, fluxo padrão do app 1.2.11 e persistência
-V2 `MODE=experimental` em 2 reboots controlados); e os **Roku Ultra 4850X/4850R** (`G6H.04E00853A`) e **Roku Express 4K+
-3941X** (`CRH.04E00853A`) em **16.0.4.853** entram como alvos **experimentais**,
-fora do catálogo normal (ver §2). Outras builds entram como novas
+V2 `MODE=experimental` em 2 reboots controlados); e para o **Roku Express 4K+
+3941X** em **16.0.4.853** (`CRH.04E00853A`, `4.9.185-grsec`) validação completa
+(read/root/chroot-escape/superroot, fluxo do app 1.2.11 e persistência V2 em 2
+reboots controlados); o **Roku Ultra 4850X/4850R** (`G6H.04E00853A`) segue como
+alvo **experimental**, fora do catálogo normal (ver §2). Outras builds entram como novas
 entradas em `kernels.json` (basta portar o GhostLock — `docs/PORTING.md`, com
 autoport via uid 501); até lá, o app/instalador deve recusar o GhostLock em
 kernel desconhecido (e o app ParseJSON abre o fallback uid 501 `u501sh` 2223
@@ -425,9 +427,9 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   persistência; não reivindicar superroot.
 - **Roku Express 4K+ 3941X (Marlin), OS 16.0.4.853 (build `CRH.04E00853A`,
   kernel `4.9.185-grsec`, armv7 THUMB2, sem KASLR, base `0xc0208000`/
-  `_stext=0xc02081c0`) — VALIDADO em dispositivo (2026-12-28), mantido
-  `experimental: true`/fora do catálogo normal neste PR até revisão do
-  mantenedor:** o fluxo do app 1.2.11 via portal (com `autoApplyRoot`) chega a
+  `_stext=0xc02081c0`) — VALIDADO em dispositivo (2026-12-28), suporte
+  normal (sem `experimental`):** o fluxo do app 1.2.11 via portal (com
+  `autoApplyRoot`) chega a
   read, root, chroot-escape reais (`uid=0`, `pwd=/`, `/proc/1/root -> /`) e
   superroot; a correção de colisão de sufixo no BrightScript permite percorrer
   todos os alvos de `kernels.json`, e o helper agora grava
