@@ -70,8 +70,8 @@ Inclui o **Miragem Studio**, app portátil com o **mesmo codebase** para **PC (E
 
 > **Modelo/hardware obrigatório (OS/build iguais NÃO bastam):** cada alvo de
 > `kernels.json`/`brightscript_targets.json` traz `model_ids` + `model_numbers` +
-> `model_names` explícitos (H536X: `H536X` + `PTV24G5YR2CP`; 3940X2: `3940BR2` +
-> `Roku Express 4K`; `hw_models: ["H000X"]`
+> `model_names` explícitos (H536X: `H536X` + `PTV24G5YR2CP`; 3940X2:
+> `3940BR2`/`3940RW2` + `Roku Express 4K`; `hw_models: ["H000X"]`
 > é só informativo — **`H000X` sozinho não valida**, pois vários modelos Roku TV
 > retornam `H000X` em `GetModel()`). O app lê
 > `roDeviceInfo.GetModel()/GetModelDetails()/GetModelDisplayName()` + ECP

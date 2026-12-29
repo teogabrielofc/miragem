@@ -2,13 +2,15 @@
   "id": "3940x2-16.0.4.853",
   "ghostlock_version": 2,
   "stamp_mode": "classic",
-  "model": "Roku Express 4K 3940X2 (3940BR2)",
+  "model": "Roku Express 4K 3940X2 (3940BR2/3940RW2)",
   "model_ids": [
     "3940X2",
-    "3940BR2"
+    "3940BR2",
+    "3940RW2"
   ],
   "model_numbers": [
-    "3940BR2"
+    "3940BR2",
+    "3940RW2"
   ],
   "model_names": [
     "ROKU EXPRESS 4K"
@@ -111,6 +113,6 @@
       "sysctl"
     ],
     "lock_optional": true,
-    "note": "validado na TV em 2026-12-24 (Roku Express 4K 3940X2/3940BR2, OS 16.0.4.853 build E4H.04E00853A, kernel 4.9.185-grsec): gx_bind_soft v2 com fallback classico de 16 B (o kernel NAO tem /proc/CMA_threshold; ghost_buf=0xc0a1b84c e apenas placeholder valido, nao e escrito) em read/root/chroot-escape (task->fs=init_fs + task->nsproxy=init_nsproxy); superroot (grsec_lock=0 via GhostLock + 12 flags por sysctl; mount/proc/dmesg/chmod reais) e root+superroot persistentes no boot validados com o worker dedicado do port em 3 reboots reais seguidos. CPU2/CPU3 em hot-unplug no Roku OS 16: gx_bind_local.c pina a main na CPU0 e o victim na CPU1 quando ha <3 CPUs online (ou se pin(2) falhar)."
+    "note": "validado na TV em 2026-12-24 (Roku Express 4K 3940X2/3940BR2, OS 16.0.4.853 build E4H.04E00853A, kernel 4.9.185-grsec): gx_bind_soft v2 com fallback classico de 16 B (o kernel NAO tem /proc/CMA_threshold; ghost_buf=0xc0a1b84c e apenas placeholder valido, nao e escrito) em read/root/chroot-escape (task->fs=init_fs + task->nsproxy=init_nsproxy); superroot (grsec_lock=0 via GhostLock + 12 flags por sysctl; mount/proc/dmesg/chmod reais) e root+superroot persistentes no boot validados com o worker dedicado do port em 3 reboots reais seguidos. CPU2/CPU3 em hot-unplug no Roku OS 16: gx_bind_local.c pina a main na CPU0 e o victim na CPU1 quando ha <3 CPUs online (ou se pin(2) falhar). Alias de modelo 3940RW2 adicionado apos issue #16 (mesma build E4H.04E00853A/kernel 4.9.185-grsec e mesmos simbolos _stext/rb_erase/current_chrooted do alvo validado); 3940RW2 nao foi testado separadamente no hardware."
   }
 }

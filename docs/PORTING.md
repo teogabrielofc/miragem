@@ -50,7 +50,11 @@ de IA junto com o `update.roku` da **sua** TV: copie o bloco
 > (`uname -a`, `/proc/version`, `/etc/build-info`) e bloqueia GhostLock/offsets
 > estáticos até modelo+kernel+build baterem com alvo validado. Para portar outro
 > modelo, informe `--model-ids/--model-numbers/--model-names`/inclua os campos
-> no alvo; nunca inclua IDs de hardware incompatível.
+> no alvo; nunca inclua IDs de hardware incompatível. Aliases regionais/retail
+> só entram quando a build/kernel e os símbolos coincidem (ex.: `3940RW2`, nome
+> “Roku Express 4K”, foi aceito como alias de `3940X2`/`3940BR2` no alvo
+> `3940x2-16.0.4.853` após a issue #16, mesma build `E4H.04E00853A` e mesmos
+> `_stext`/`rb_erase`/`current_chrooted`; não validado separadamente no hardware).
 
 Portar para outra TV/build envolve **duas superfícies independentes** (visão
 didática do achado em [`PARSEJSON-UAF.md`](PARSEJSON-UAF.md)):

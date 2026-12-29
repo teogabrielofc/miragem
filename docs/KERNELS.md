@@ -12,7 +12,7 @@ registro (`kernels.json`, 6 alvos) tem entradas verificadas na TV para o
 (build `DDG.34E02402A`, GhostLock v2 — `ghost_buf`/`init_task`/`init_fs`/
 `init_nsproxy`/`panic_on_oops` — validado em root, superroot e reboot real com
 persistência V2 runtime-config/experimental); para o **Roku Express 4K
-3940X2/3940BR2** em **16.0.4.853** (`E4H.04E00853A`, `4.9.185-grsec`,
+3940X2/3940BR2** (alias de modelo **3940RW2** aceito na mesma build `E4H.04E00853A`/kernel/`_stext`/`rb_erase`/`current_chrooted` via issue #16, não validado separadamente no hardware) em **16.0.4.853** (`E4H.04E00853A`, `4.9.185-grsec`,
 `stamp_mode=classic`/16 B) validação completa em root/superroot/escape/reboot;
 para o **Roku Express 3930BR/3930X** em **16.0.4.853** (`AEH.04E00853A`,
 `4.9.185-grsec`, `stamp_mode=classic` + `stamp_shift=0`) validação completa
@@ -351,8 +351,8 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   lock, e o app mantém janela quieta `quietTicks=100` (~40 s) antes de voltar
   a consultar `after.log`; depois disso o fluxo padrão fechou sem reboot. O SO
   permaneceu AEH 16.0.4.853 e não houve flash/MTD/U-Boot/update/FOTA emitido.
-- **Roku Express 4K 3940X2 / 3940BR2, OS 16.0.4.853 (build `E4H.04E00853A`,
-  kernel `4.9.185-grsec`, armv7, sem KASLR, base `0xc0208000`/`_stext=0xc0300000`):**
+- **Roku Express 4K 3940X2 / 3940BR2 (alias de modelo `3940RW2`), OS 16.0.4.853
+  (build `E4H.04E00853A`, kernel `4.9.185-grsec`, armv7, sem KASLR, base `0xc0208000`/`_stext=0xc0300000`):**
   validado em read (`0xc0a102b4` → `a=2fe60000 b=2fe6e000`), root e escape de
   chroot (`uid=0`, `task->fs=init_fs`, `task->nsproxy=init_nsproxy`, filho
   escapado) com o `gx_bind_soft` genérico v2; superroot (`grsec_lock=0` via
@@ -365,7 +365,11 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   (não é escrito). O `fallback_kernel.py` não derivou o kallsyms embutido
   nesta imagem (endereços `0xc0...` fora da faixa `0x80000000` que o parser
   espera), então os offsets foram derivados de `/proc/kallsyms` + disassembly
-  e validados na TV. `lock_optional: true` (escrita de `grsec_lock=0` via
+  e validados na TV. `3940RW2 / Roku Express 4K` (issue #16) reportou a mesma
+  build `E4H.04E00853A`/OS/kernel e os mesmos símbolos `_stext=0xc0300000`,
+  `rb_erase=0xc047b2d4` e `current_chrooted=0xc03ca75e`; o alias foi adicionado
+  em `model_ids`/`model_numbers` do mesmo alvo `3940x2-16.0.4.853` (não foi
+  validado separadamente nesse número de modelo). `lock_optional: true` (escrita de `grsec_lock=0` via
   GhostLock clássico + 12 flags por sysctl validada no port). Observação:
   esse kernel tem `futex_wait_requeue_pi` com o `rt_waiter` no mesmo layout de
   stack do H536X (o stamp de 16 B casa); no teste do `esc` genérico original o

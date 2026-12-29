@@ -262,8 +262,8 @@ def test_ghostlock_split_contract():
     assert t3940.get("stamp_mode") == "classic", t3940.get("stamp_mode")
     assert v2.get("stamp_mode") == "v2", v2.get("stamp_mode")
     assert "stamp_mode" not in leg
-    assert t3940.get("model_ids") == ["3940X2", "3940BR2"], t3940.get("model_ids")
-    assert t3940.get("model_numbers") == ["3940BR2"], t3940.get("model_numbers")
+    assert t3940.get("model_ids") == ["3940X2", "3940BR2", "3940RW2"], t3940.get("model_ids")
+    assert t3940.get("model_numbers") == ["3940BR2", "3940RW2"], t3940.get("model_numbers")
     assert t3940.get("model_names") == ["ROKU EXPRESS 4K"], t3940.get("model_names")
     assert t3940.get("hw_models") == [], t3940.get("hw_models")
     assert t3940.get("kernel") == "4.9.185-grsec" and t3940.get("build") == "E4H.04E00853A"
@@ -393,8 +393,8 @@ def test_ghostlock_split_contract():
     env_3940 = open(os.path.join(app, "data", "targets", "3940x2-16.0.4.853.env"), encoding="utf-8").read()
     assert "\nid=3940x2-16.0.4.853\n" in env_3940 and "\nghostlock_version=2\n" in env_3940
     assert "\nstamp_mode=classic\n" in env_3940
-    assert "\nmodel_ids=3940X2,3940BR2\n" in env_3940
-    assert "\nmodel_numbers=3940BR2\n" in env_3940 and "\nmodel_names=ROKU EXPRESS 4K\n" in env_3940
+    assert "\nmodel_ids=3940X2,3940BR2,3940RW2\n" in env_3940
+    assert "\nmodel_numbers=3940BR2,3940RW2\n" in env_3940 and "\nmodel_names=ROKU EXPRESS 4K\n" in env_3940
     assert "\nlock_optional=1\n" in env_3940 and "\nghost_buf=0xc0a1b84c\n" in env_3940
     for k in v2keys:
         assert ("\n%s=" % k) in env_3940

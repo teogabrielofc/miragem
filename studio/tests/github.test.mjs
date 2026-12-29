@@ -76,6 +76,40 @@ test('relatorio markdown: alvo, simbolos, validacao, TODOs e superroot; sem segr
   setLocale('pt-BR');
 });
 
+test('relatorio markdown: sem match mostra alvo proximo e divergencia de modelo no lugar de dizer que kernel/build nao casaram', () => {
+  setLocale('pt-BR');
+  const draft = {
+    targets: [{
+      id: 'TODO-3940rw2-4.9.185-grsec', model: '3940RW2 / Roku Express 4K', os: '16.0.4.853',
+      build: 'E4H.04E00853A_@20261028_02:10', build_suffix: '04E00853A', kernel: '4.9.185-grsec', arch: 'armv7',
+      uname: 'Linux <hostname> 4.9.185-grsec armv7l', offsets: { _stext: '0xc0300000' }, superroot: {}, _todo: [],
+    }],
+    _validation: {
+      matchedTargetId: null,
+      targetChecks: [{
+        id: '3940x2-16.0.4.853',
+        checks: [
+          { name: 'kernel', expected: '4.9.185-grsec', actual: '4.9.185-grsec', ok: true },
+          { name: 'arch', expected: 'armv7', actual: 'armv7', ok: true },
+          { name: 'os', expected: '16.0.4.853', actual: '16.0.4', ok: true },
+          { name: 'build', expected: 'E4H.04E00853A', actual: 'E4H.04E00853A_@20261028_02:10', ok: true },
+          { name: 'model', expected: '3940BR2/3940RW2+ROKU EXPRESS 4K', actual: '3940RW2/ROKU/EXPRESS/4K', ok: false },
+        ],
+      }],
+    },
+  };
+  const md = buildPortReport({ draft, logLines: [], repo: 'teogabrielofc/miragem' });
+  assert.match(md, /kernel\/arch\/os\/build\/modelo/);
+  assert.match(md, /Alvo mais próximo por kernel\/arch\/os\/build/);
+  assert.match(md, /3940x2-16\.0\.4\.853/);
+  assert.match(md, /model: esperado/);
+  assert.match(md, /DIVERGE/);
+  setLocale('en');
+  const en = buildPortReport({ draft, logLines: [], repo: 'teogabrielofc/miragem' });
+  assert.match(en, /Nearest target by kernel\/arch\/os\/build/);
+  setLocale('pt-BR');
+});
+
 test('issue payload: titulo, URL pre-preenchida e truncamento', () => {
   const { draft, summary, logs } = fixture();
   const san = sanitizeForPublish({ draft, collectionSummary: summary, logLines: logs });

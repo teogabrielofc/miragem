@@ -94,8 +94,8 @@ test('modelo especifico: H536X + PTV24G5YR2CP casa; H000X sozinho, TCL e G000X/E
   assert.equal(mN.matched.length, 1);
   assert.equal(mN.best.target.id, '3940x2-16.0.4.853');
   assert.equal(targetGhostlockVersion(mN.best.target), 2);
-  assert.deepEqual(targetModelIds(mN.best.target), ['3940X2', '3940BR2']);
-  assert.deepEqual(targetModelNumbers(mN.best.target), ['3940BR2']);
+  assert.deepEqual(targetModelIds(mN.best.target), ['3940X2', '3940BR2', '3940RW2']);
+  assert.deepEqual(targetModelNumbers(mN.best.target), ['3940BR2', '3940RW2']);
   assert.deepEqual(targetModelNames(mN.best.target), ['EXPRESS', '4K']);
   assert.deepEqual(targetHwModels(mN.best.target), []);
   assert.equal(validateDerivedTarget(mN.best.target).ok, true);
@@ -103,11 +103,25 @@ test('modelo especifico: H536X + PTV24G5YR2CP casa; H000X sozinho, TCL e G000X/E
   assert.match(nEnv, /^id=3940x2-16\.0\.4\.853$/m);
   assert.match(nEnv, /^ghostlock_version=2$/m);
   assert.match(nEnv, /^stamp_mode=classic$/m);
-  assert.match(nEnv, /^model_ids=3940X2,3940BR2$/m);
-  assert.match(nEnv, /^model_numbers=3940BR2$/m);
+  assert.match(nEnv, /^model_ids=3940X2,3940BR2,3940RW2$/m);
+  assert.match(nEnv, /^model_numbers=3940BR2,3940RW2$/m);
   assert.match(nEnv, /^model_names=ROKU EXPRESS 4K$/m);
   assert.match(nEnv, /^ghost_buf=0xc0a1b84c$/m);
   assert.match(nEnv, /^panic_on_oops=0xc0a4e76c$/m);
+  // issue #16: 3940RW2 / Roku Express 4K na MESMA build E4H casa explicitamente o alvo 3940x2
+  const hwNrw = { model: '3940X2', modelNumber: '3940RW2', modelName: 'Roku Express 4K' };
+  const nRwMeta = { ...nMeta, ...hwNrw };
+  const mNrw = matchTargets(nRwMeta, KERNELS);
+  assert.equal(mNrw.matched.length, 1);
+  assert.equal(mNrw.best.target.id, '3940x2-16.0.4.853');
+  assert.ok(mNrw.best.checks.every((c) => c.ok));
+  assert.equal(validateTargetEnvForDevice(nEnv, { kernel: '4.9.185-grsec', buildInfo: 'E4H.04E00853A_@20261028_02:10', ...hwNrw }).ok, true);
+  // alias 3940RW2 continua fail-closed: nome/build/kernel divergentes NAO casam
+  assert.equal(matchTargets({ ...nRwMeta, modelName: 'Roku TV' }, KERNELS).matched.length, 0);
+  assert.equal(matchTargets({ ...nRwMeta, modelName: 'Roku Ultra' }, KERNELS).matched.length, 0);
+  assert.equal(matchTargets({ ...nRwMeta, buildInfo: 'AEH.04E00853A_@20261028_02:10' }, KERNELS).matched.length, 0);
+  assert.equal(matchTargets({ ...nRwMeta, kernel: '4.9.118' }, KERNELS).matched.length, 0);
+  assert.equal(validateTargetEnvForDevice(nEnv, { kernel: '4.9.185-grsec', buildInfo: 'E4H.04E00853A_@20261028_02:10', ...hwNrw, modelName: 'Roku TV' }).ok, false);
   // 4850X / ULTRA (Roku Ultra, OS 16.0.4.853 G6H): ids ULTRA + 4850X, sem numbers/names
   const hwUltra = { model: '4850X', modelNumber: '', modelName: '', modelDisplay: 'Ultra' };
   const uMeta = dev({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'G6H.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', ...hwUltra });
@@ -354,8 +368,8 @@ test('app BRS: le modelo especifico (roDeviceInfo+ECP pelo IP), H000X sozinho na
     }
     const n = doc.targets.find((x) => x.id === '3940x2-16.0.4.853');
     if (n) {
-      assert.deepEqual(n.model_ids, ['3940X2', '3940BR2'], f + ':' + n.id);
-      assert.deepEqual(n.model_numbers, ['3940BR2'], f + ':' + n.id);
+      assert.deepEqual(n.model_ids, ['3940X2', '3940BR2', '3940RW2'], f + ':' + n.id);
+      assert.deepEqual(n.model_numbers, ['3940BR2', '3940RW2'], f + ':' + n.id);
       assert.deepEqual(n.model_names, ['ROKU EXPRESS 4K'], f + ':' + n.id);
       assert.equal(n.model_ids.includes('H000X') || n.model_ids.includes('G000X') || n.model_ids.includes('E450AC58R'), false, f + ':' + n.id);
     }

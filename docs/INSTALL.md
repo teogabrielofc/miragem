@@ -23,7 +23,8 @@ o app **não executa o GhostLock**: sobe o shell **uid 501** (`u501sh`, porta
 **2223**) para o PC coletar/portar com `tools/fallback_kernel.py` (veja
 `docs/PORTING.md`, `docs/KERNELS.md` e `docs/SUPERROOT.md`). Requisitos comuns:
 Roku OS **15.0.4/15.3.4** e **16.0.4 build 853 no 3940X2/3940BR2**
-(`E4H.04E00853A`, `stamp_mode=classic`) ou no **3930BR/3930X**
+(`E4H.04E00853A`, `stamp_mode=classic`; alias de modelo `3940RW2` na mesma
+build/kernel/símbolos) ou no **3930BR/3930X**
 (`AEH.04E00853A`, `stamp_mode=classic` + `stamp_shift=0`, validado);
 **não atualize outras TVs para 16.x** (remove a cadeia de certificados usada
 pelo MITM/Ginga; outras builds 16.0.4 não foram validadas); root/superroot são

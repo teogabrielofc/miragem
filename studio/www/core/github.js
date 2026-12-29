@@ -102,6 +102,19 @@ export function buildPortReport({ draft, summary = null, logLines = [], repo = D
     }
   } else {
     lines.push(t('reportNoKnownTarget'));
+    const near = [];
+    for (const tc of val.targetChecks || []) {
+      const checks = tc.checks || [];
+      if (!checks.length) continue;
+      const fails = checks.filter((c) => !c.ok);
+      if (fails.length && checks.every((c) => c.ok || c.name === 'model')) near.push({ id: tc.id, fails });
+    }
+    for (const n of near.slice(0, 2)) {
+      lines.push(t('reportNearTarget', { id: n.id }));
+      for (const c of n.fails) {
+        lines.push(t('reportCheckLine', { key: c.key || c.name || '?', expected: c.expected, actual: c.actual, status: t('reportStatusDiverge') }));
+      }
+    }
   }
   lines.push('');
   lines.push(t('reportTodoTitle'));

@@ -1317,7 +1317,7 @@ async function runFallbackKernel() {
   try {
     const r = await transport.runFallbackKernel({ host: ip, port: currentU501Port() });
     for (const line of String(r.output || r.error || '').split(/\r?\n/).slice(-80)) if (line.trim()) klog(t('filePcLine', { line: line.slice(0, 300) }), 'dim');
-    if (r.ok) klog(t('fallbackDone', { dir: r.outDir }), 'ok'); else klog(t('fallbackFail', { code: r.code, timeout: r.timedOut ? t('fallbackTimeout') : '' }), 'error');
+    if (r.ok) klog(t('fallbackDone', { dir: r.outDir }), 'ok'); else if (!r.error) klog(t('fallbackFail', { code: r.code, timeout: r.timedOut ? t('fallbackTimeout') : '' }), 'error');
     if (r.draft) {
       state.draft = r.draft; state.draftText = JSON.stringify(r.draft, null, 2) + '\n';
       state.draftValidation = validateDraftAgainstKernels(r.draft, state.kernelsDoc);

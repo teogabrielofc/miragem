@@ -255,8 +255,8 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   assert.equal(t3940.os, '16.0.4.853');
   assert.equal(t3940.build, 'E4H.04E00853A');
   assert.equal(t3940.kernel, '4.9.185-grsec');
-  assert.deepEqual(t3940.model_ids, ['3940X2', '3940BR2']);
-  assert.deepEqual(t3940.model_numbers, ['3940BR2']);
+  assert.deepEqual(t3940.model_ids, ['3940X2', '3940BR2', '3940RW2']);
+  assert.deepEqual(t3940.model_numbers, ['3940BR2', '3940RW2']);
   assert.deepEqual(t3940.model_names, ['ROKU EXPRESS 4K']);
   assert.deepEqual(t3940.hw_models, []);
   assert.equal(t3940.superroot.lock_optional, true);
@@ -358,6 +358,11 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   assert.equal(m3940.best.target.id, '3940x2-16.0.4.853');
   assert.equal(m3940.best.target.ghostlock_version, 2);
   assert.ok(m3940.best.checks.every((c) => c.ok));
+  // issue #16: 3940RW2 / Roku Express 4K na build E4H tambem casa o alvo 3940x2 (alias explicito)
+  const m3940rw = matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'E4H.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', model: '3940RW2 / Roku Express 4K', modelNumber: '3940RW2', modelName: 'Roku Express 4K' }, KERNELS);
+  assert.equal(m3940rw.matched.length, 1);
+  assert.equal(m3940rw.best.target.id, '3940x2-16.0.4.853');
+  assert.ok(m3940rw.best.checks.every((c) => c.ok));
   // mesmo OS/build/kernel com modelo H536X ou vazio NAO casa o 3940X2
   const m3940Wrong = matchTargets({ kernel: '4.9.185-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: 'E4H.04E00853A_@20261028_02:10', uname: 'Linux X 4.9.185-grsec armv7l', model: 'H000X', modelNumber: 'H536X', modelName: 'PTV24G5YR2CP' }, KERNELS);
   assert.equal(m3940Wrong.matched.length, 0);

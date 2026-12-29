@@ -95,8 +95,8 @@ def test_pc_selector(td):
     env4 = env_lines(os.path.join(out4, "appx", "target.env"))
     assert env4["id"] == "3940x2-16.0.4.853" and env4["ghostlock_version"] == "2"
     assert env4["stamp_mode"] == "classic", env4.get("stamp_mode")
-    assert env4["model_ids"] == "3940X2,3940BR2"
-    assert env4["model_numbers"] == "3940BR2" and env4["model_names"] == "ROKU EXPRESS 4K"
+    assert env4["model_ids"] == "3940X2,3940BR2,3940RW2"
+    assert env4["model_numbers"] == "3940BR2,3940RW2" and env4["model_names"] == "ROKU EXPRESS 4K"
     assert all(k in env4 for k in V2_KEYS)
     assert open(os.path.join(out4, "MODE"), encoding="utf-8").read().strip() == "experimental"
     assert json.load(open(os.path.join(out4, "appx", "target.json"), encoding="utf-8"))["id"] == "3940x2-16.0.4.853"
