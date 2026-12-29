@@ -104,9 +104,9 @@ Release: <https://github.com/teogabrielofc/miragem/releases/tag/v1.1.3>
 | Item | Link direto (v1.1.3) / origem | Observação |
 |---|---|---|
 | **App Roku `miragem-roku.zip`** (`Miragem 1.2.12`) | <https://github.com/teogabrielofc/miragem/releases/download/v1.1.3/miragem-roku.zip> | app Roku unificado (instalador ParseJSON UAF/Ginga + manager + Loja; Ajustes com root persistente V2; alias 3940RW2); 3.526.668 B, md5 `e098ed09786d8d0fc6c119c40a3b1389` (SHA256 `c37f243f227b36b3952b764b1b5e1594ff10523def34e19ea29ff133c376087d`); o Studio traz cópia embutida |
-| **Miragem Studio 1.1.3 — Windows instalador** | <https://github.com/teogabrielofc/miragem/releases/download/v1.1.3/Miragem-Studio-1.1.3-win-x64.exe> | instalador NSIS (PC) — tamanho e SHA256 na release v1.1.3 |
-| **Miragem Studio 1.1.3 — Windows portátil** | <https://github.com/teogabrielofc/miragem/releases/download/v1.1.3/Miragem-Studio-1.1.3-win-x64-portable.zip> | ZIP da pasta `win-unpacked` (PC) — tamanho e SHA256 na release v1.1.3 |
-| **Miragem Studio 1.1.3 — Android APK (debug)** | <https://github.com/teogabrielofc/miragem/releases/download/v1.1.3/Miragem-Studio-1.1.3-android-debug.apk> | APK debug Android (`versionCode 16`/`1.1.3`) — tamanho e SHA256 na release v1.1.3 |
+| **Miragem Studio 1.1.3 — Windows instalador** | <https://github.com/teogabrielofc/miragem/releases/download/v1.1.3/Miragem-Studio-1.1.3-win-x64.exe> | instalador NSIS (PC) — 126.415.207 B SHA256 `87329aedbed854b252ec7465139012ec76968515c9043fb82cb41d548680e079` |
+| **Miragem Studio 1.1.3 — Windows portátil** | <https://github.com/teogabrielofc/miragem/releases/download/v1.1.3/Miragem-Studio-1.1.3-win-x64-portable.zip> | ZIP da pasta `win-unpacked` (PC) — 168.290.108 B SHA256 `b5ed4d31edfb1499a8d98c31dfa0c7292ff98c929d8a45af7d5c04c23b799b94` |
+| **Miragem Studio 1.1.3 — Android APK (debug)** | <https://github.com/teogabrielofc/miragem/releases/download/v1.1.3/Miragem-Studio-1.1.3-android-debug.apk> | APK debug Android (`versionCode 16`/`1.1.3`) — 10.898.976 B SHA256 `79c732a89af3d51f3b20581062f2c8c2772b561a8ca4dfe0a1a5952061e0ba1e` |
 | **Builds desktop Linux/macOS** | workflows [`studio-desktop.yml`](https://github.com/teogabrielofc/miragem/actions/workflows/studio-desktop.yml) e página de releases/Actions | AppImage Linux, DMG/ZIP macOS **unsigned** (abrir liberando no Gatekeeper; sem assinatura Apple) |
 | **Pacote USB do fluxo Ginga** | `/gerador` do site ou `site/index.html` | gerador local no navegador; não é asset da release |
 

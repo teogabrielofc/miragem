@@ -300,7 +300,9 @@ depois da confirmação); usa overrides `MIRAGEM_RP_*` para testes isolados em
   **1.1.3** (`versionCode 16`/`versionName 1.1.3`) na release **v1.1.3**
   (`miragem-roku.zip` 3.526.668 B md5 `e098ed09786d8d0fc6c119c40a3b1389`
   SHA256 `c37f243f227b36b3952b764b1b5e1594ff10523def34e19ea29ff133c376087d`;
-  Windows exe/portátil e APK debug Android 1.1.3: tamanhos e SHA256 na release v1.1.3). O `miragemd.arm` ganhou
+  Windows exe 126.415.207 B SHA256 `87329aedbed854b252ec7465139012ec76968515c9043fb82cb41d548680e079`,
+  portátil 168.290.108 B SHA256 `b5ed4d31edfb1499a8d98c31dfa0c7292ff98c929d8a45af7d5c04c23b799b94`,
+  APK debug Android 10.898.976 B SHA256 `79c732a89af3d51f3b20581062f2c8c2772b561a8ca4dfe0a1a5952061e0ba1e`). O `miragemd.arm` ganhou
   `GET /api/persistence` (read-only) e o app 1.2.12 leva
   `data/root_persist_{tv,boot,restore_hook}.sh`; em Ajustes o diagnóstico usa
   `rpTask` dedicada e o reapply de apps ficou manual (`Reaplicar apps do registro`).
