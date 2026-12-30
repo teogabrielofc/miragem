@@ -331,6 +331,78 @@ def test_pkg_check(td):
     check("app_pkg_ok detecta zip restaurado", r.returncode == 0 and r.stdout.split()[:1] == ["BAD"],
           (r.returncode, r.stdout, r.stderr))
 
+def test_lock_helpers(td):
+    print("== apps.sh: lock mkdir/PID stale ==")
+    apps_text = APPS.read_text()
+    try:
+        body = extract_funcs(apps_text, ["pid_matches", "lock_acquire", "lock_release"])
+    except SystemExit as e:
+        check("extrai funcoes lock", False, e); return
+    lockdir = td / "fake.lock"
+    script = td / "lock.sh"
+    script.write_text("#!/bin/sh\nset -u\nAPPS_LOCK=%s\nLOCK_DEPTH=0\n%s\n"
+                      "lock_acquire 2 && echo AQUIRED1\n"
+                      "[ -f \"$APPS_LOCK/pid\" ] && echo HASPID\n"
+                      "lock_acquire 2 && echo NESTED\n"
+                      "lock_release\n"
+                      "[ -d \"$APPS_LOCK\" ] && echo STILLHELD\n"
+                      "lock_release\n"
+                      "[ -d \"$APPS_LOCK\" ] || echo RELEASED\n"
+                      "mkdir -p \"$APPS_LOCK\"; echo 999999 > \"$APPS_LOCK/pid\"\n"
+                      "lock_acquire 2 && echo STALE_CLEANED\n"
+                      "lock_release\n" % (lockdir, body))
+    r = run(["sh", str(script)])
+    lines = r.stdout.split()
+    check("lock nested/stale", r.returncode == 0 and lines ==
+          ["AQUIRED1", "HASPID", "NESTED", "STILLHELD", "RELEASED", "STALE_CLEANED"],
+          (r.returncode, r.stdout, r.stderr))
+
+def test_auto_daemon(td):
+    print("== apps.sh: auto_reapply daemon lifecycle ==")
+    base = td / "auto_daemon"
+    (base / "apps" / "packages").mkdir(parents=True)
+    (base / "sess").mkdir()
+    (base / "ipc").mkdir()
+    (base / "log").mkdir()
+    env = dict(os.environ,
+               MIRAGEM_APPS_TV="1",
+               MIRAGEM_APPS_ROOT=str(base / "apps"),
+               MIRAGEM_APPS_SESS=str(base / "sess"),
+               MIRAGEM_APPS_LOG=str(base / "log" / "apps.log"),
+               MIRAGEM_IPC_PLUGINS_DIR=str(base / "ipc"),
+               MIRAGEM_APPS_SELF=str(APPS))
+    r = run(["sh", str(APPS), "__auto_daemon"], env=env, timeout=10)
+    check("auto daemon sem apps encerra", r.returncode == 0
+          and not (base / "sess" / "auto_reapply.pid").exists()
+          and not (base / "sess" / "auto_reapply.d").exists(), (r.returncode, r.stdout, r.stderr))
+    (base / "apps" / "dummy.meta").write_text("id=dummy\nkind=app\nslot=1\nruntime_id=1\nenabled=1\n")
+    p = subprocess.Popen(["sh", str(APPS), "__auto_daemon"], env=env,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pidfile = base / "sess" / "auto_reapply.pid"
+    try:
+        deadline = time.time() + 4
+        while time.time() < deadline and not pidfile.exists():
+            time.sleep(0.05)
+        check("auto daemon cria pidfile", pidfile.exists(), list((base / "sess").glob("*")))
+        first = pidfile.read_text().strip() if pidfile.exists() else ""
+        r2 = run(["sh", str(APPS), "__auto_daemon"], env=env, timeout=5)
+        second = pidfile.read_text().strip() if pidfile.exists() else ""
+        check("auto daemon singleton", r2.returncode == 0 and first != "" and first == second,
+              (r2.returncode, first, second, r2.stdout, r2.stderr))
+        log = (base / "log" / "apps.log").read_text() if (base / "log" / "apps.log").exists() else ""
+        check("auto daemon loga inicio", "auto-reapply: daemon ativo" in log, log[:300])
+    finally:
+        p.terminate()
+        try:
+            p.wait(timeout=6)
+        except subprocess.TimeoutExpired:
+            p.kill(); p.wait()
+    deadline = time.time() + 2
+    while time.time() < deadline and pidfile.exists():
+        time.sleep(0.05)
+    check("auto daemon remove pidfile ao sair", not pidfile.exists(),
+          pidfile.read_text() if pidfile.exists() else "")
+
 def test_static():
     print("== estatico/sintaxe ==")
     apps = APPS.read_text()
@@ -342,6 +414,15 @@ def test_static():
           and 'autoExitTimeoutMinutes "-1"' in apps and "autoExitTimeoutMinutes" in apps.split("_keys=")[1][:200])
     check("apps.sh valida pkg md5/rehydrate/watcher pids", "app_pkg_ok" in apps
           and "rehydrate_view_zips" in apps and "pid_matches" in apps and "ndk_overlay_watch.sh" in apps)
+    check("apps.sh tem auto-reapply em background", "auto_daemon_main" in apps
+          and "auto_reapply_pass" in apps and "auto_reapply_start" in apps
+          and "auto_reapply_stop" in apps and "__auto_daemon" in apps
+          and "apps.lock" in apps and "lock_acquire" in apps
+          and "auto_app_needs_repair" in apps and "plugin_field_fast" in apps
+          and "sleep 3" in apps and "drift detectado" in apps)
+    check("apps.sh inicia auto-reapply em install/reapply/remove", apps.count("auto_reapply_start") >= 3
+          and apps.count("auto_reapply_restart") >= 3 and apps.count("auto_reapply_stop") >= 2
+          and "MIRAGEM_APPS_INTERNAL_LOCKED=1" in apps)
     for f in ["tools/apps.sh", "tools/zipapp_apply.sh", "tools/dlna_apply.sh",
               "apps/miragem-roku/bin/apps.sh", "apps/miragem-roku/bin/zipapp_apply.sh",
               "apps/miragem-roku/bin/dlna_apply.sh"]:
@@ -385,6 +466,8 @@ def main():
         test_apps_integration(hostbin, td)
         test_patch_cache(hostbin, td)
         test_pkg_check(td)
+        test_lock_helpers(td)
+        test_auto_daemon(td)
         test_static()
         qemu = shutil.which("qemu-arm")
         if qemu and ARM_BIN.exists():

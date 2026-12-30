@@ -95,9 +95,34 @@ persistente em flash/partição).
     tratam attr ou pacote restaurado como app não aplicado. Reinstalação de
     app existente preserva `backup/<id>/attr.dump`/`original.attr.json`/
     `original.pkg.zip` para o `remove` restaurar o slot original, não o retag.
+  - **auto-reapply em background** (`__auto_daemon` em
+    `$SESS/auto_reapply.pid`/`auto_reapply.d`): sobe automaticamente em
+    `install`/`reapply` (e no caminho de boot que chama `reapply`), reinicia no
+    install/reapply para carregar a versão atual do script, valida pid por
+    cmdline, para em `remove` quando não restam apps e faz poll a cada 3s (sem
+    `pluglist` de processo a cada poll). Detecta: overlay `/nvram/plugins`
+    ausente/desmontado, zip da view diferente do pacote/meta (tamanho+md5),
+    attrs restaurados (`all.attr`/cache: título, `autoExitTimeoutMinutes`,
+    `hidden`, classificação/flags, `ndk_app_path`) e watcher NDK/GOT morto.
+    Ao detectar drift de um app que estava saudável na sessão (`.ok`), pega
+    `apps.lock` (mkdir atômico com PID/stale, também usado por
+    install/remove/reapply, com modo interno para subchamadas), loga
+    `auto-reapply: drift detectado...` e reaplica no mesmo slot via
+    `cmd_install` em subshell, preservando backups e re-erguendo
+    overlay/attrs/zip/watchers NDK. Apps já divergentes antes de o watcher
+    subir são logados uma vez e ignorados (protege Doom/legado de ser tocado
+    sem pedido); `apps.sh reapply` continua reparando todos explicitamente.
+    Cache de endereço attr (`live_attrs.cache` validado por `procwrite` ID SSO
+    no processo `Application`) e `attr_file_of`/`plugin_field` direto no cache
+    deixam o reparo em ~5s em vez de ~55s.
+    Auto-relaunch do app não foi ligado: ECP local na TV (`127.0.0.1:8060`)
+    responde 403 (`ECP is not allowed from loopback address`), e distinguir se
+    estava em foreground antes do restore é incerto; o tile/attrs/zip ficam
+    restaurados e listáveis/launchable via ECP externo.
   - Loops que liam `/proc/*/cmdline` foram trocados por pidfiles/lista segura
     de `/proc` (um processo preso em D-state pode bloquear a leitura de
-    `cmdline`).
+    `cmdline`). `app_pid` usa `pidof Application` quando disponível (fallback
+    para a varredura antiga).
 - **`tools/test_apps1534.py`**
   - Fixtures atualizados: `all.attr` FlexBuffers sintético (sem segredos),
     fixture de processo no layout 15.3.4 (`attr+0x18` ID + `attr+0x38 -> P -> D`),
@@ -133,6 +158,24 @@ persistente em flash/partição).
   `pkg:`; após Home, `all.attr` regravado pelo `Application` manteve
   `title=Ária` e `autoExitTimeoutMinutes=-1`. Doom/`696778` não foi alterado.
   `remove`/restore completo continua não exercitado nesta rodada.
+- Auto-reapply validado ao vivo (2026-12-30 20:37–20:39): watcher iniciado por
+  `install aria` (`pid 16251`/`4590`), estado `aria.ok`/`doom.skip`; Doom ficou
+  intacto (symlink/zip/título originais). Com o watcher pausado (`SIGSTOP`),
+  simulei restore do Roku no slot `291714`: copiei
+  `backups/aria/original.pkg.zip` (md5 `de3d4d66…` do tema) para
+  `/nvram/plugins/291714.zip` e reverti attrs via `patchtool attrset` para
+  `title=AriaX`, `hidden=1`, `autoExitTimeoutMinutes=60`, `_c.has_theme=1`,
+  `usingBytecodeURL=1`. Após `SIGCONT`, o log mostrou
+  `20:38:44 auto-reapply: drift detectado em aria ... reaplicando`,
+  `20:38:47 install aria: retag 291714 -> 291714 ok` e
+  `20:38:49 auto-reapply: aria reaplicado com sucesso` (~5s). Estado final:
+  `title=Ária`, `hidden=0`, `classification=Video`, `theme`/flags limpos,
+  `autoExitTimeoutMinutes=-1`, `ndk_app_path=/bin/aria_ndk`, zip md5
+  `979f43f9…`, backup original preservado (`Folhas tropicais`/`60`),
+  `/query/apps` lista `291714` Ária, `/launch/291714` → 200 com `aria_ndk`,
+  `roku_display_helper` e `roku_input_helper` vivos. Depois Home +
+  `/launch/tvinput.hdmi1` deixaram a TV em `tvinput.hdmi1`; watcher segue
+  ativo (`pid 4590`), sem lock preso nem loop de reparo.
 
 ## Observações / limites
 

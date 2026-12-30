@@ -55,6 +55,16 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     PTRACEPUT="/tmp/ptraceput"
     GOT_LOOP="$SESS/got_patch_loop.sh"
     GOT_NEED="$SESS/got_need"
+    APPS_LOCK="$SESS/apps.lock"
+    AUTO_PID="$SESS/auto_reapply.pid"
+    AUTO_STATE="$SESS/auto_reapply.d"
+    APP_SELF="${MIRAGEM_APPS_SELF:-$0}"
+    case "$APP_SELF" in
+        /*) ;;
+        *) APP_SELF="$(cd "$(dirname "$APP_SELF")" 2>/dev/null && pwd)/$(basename "$APP_SELF")" ;;
+    esac
+    LOCK_DEPTH=0
+    LOCK_SELF=0
     SEP="$(printf '\037')"
     LOG_READY=0
 
@@ -69,6 +79,10 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     }
 
     tv_die() {
+        if [ "${LOCK_SELF:-0}" = "1" ] && [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" != "1" ]; then
+            lock_release
+            LOCK_SELF=0
+        fi
         _m="$(printf '%s' "$1" | json_esc)"
         log "ERRO: $1"
         printf '{"ok":false,"error":"%s","msg":"%s"}\n' "$_m" "$_m"
@@ -139,6 +153,17 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     }
 
     app_pid() {
+        _api_p=""
+        if command -v pidof >/dev/null 2>&1; then
+            for _api_x in $(pidof Application 2>/dev/null); do
+                case "$_api_x" in ''|*[!0-9]*) continue;; esac
+                printf '%s\n' "$_api_x"
+            done | sort -n | tail -1 | {
+                IFS= read -r _api_p
+                [ -n "$_api_p" ] && printf '%s\n' "$_api_p"
+            }
+            return 0
+        fi
         for p in /proc/[0-9]*; do
             [ -d "$p" ] || continue
             if [ "$(cat "$p/comm" 2>/dev/null)" = "Application" ]; then
@@ -178,6 +203,30 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
         done
     }
 
+    live_attr_cache_valid() { # $1=pid $2=id $3=attr_hex ; std::string ID SSO em attr+0x18
+        [ -x "$PROCWRITE" ] || return 1
+        _lc_a="$3"
+        case "$_lc_a" in ''|*[!0-9a-fA-F]*) return 1;; esac
+        _lc_hex="$("$PROCWRITE" "$1" r "0x$_lc_a" 64 2>/dev/null | tr -d ' \r\n')"
+        [ "${#_lc_hex}" = "128" ] || return 1
+        _lc_addr=$((0x$_lc_a))
+        _lc_n="$(printf '%s' "$2" | wc -c | tr -d ' ')"
+        [ "$_lc_n" -ge 1 ] && [ "$_lc_n" -le 15 ] || return 1
+        _lc_p=$((_lc_addr + 0x20))
+        _lc_ph="$(printf '%02x%02x%02x%02x' $((_lc_p & 255)) $(((_lc_p >> 8) & 255)) $(((_lc_p >> 16) & 255)) $(((_lc_p >> 24) & 255)))"
+        [ "$(printf '%s' "$_lc_hex" | cut -c49-56)" = "$_lc_ph" ] || return 1
+        _lc_lh="$(printf '%02x%02x%02x%02x' $((_lc_n & 255)) $(((_lc_n >> 8) & 255)) 0 0)"
+        [ "$(printf '%s' "$_lc_hex" | cut -c57-64)" = "$_lc_lh" ] || return 1
+        _lc_idh="$(printf '%s' "$2" | od -An -tx1 | tr -d ' \r\n')"
+        [ "$(printf '%s' "$_lc_hex" | cut -c65-$((64 + _lc_n * 2)))" = "$_lc_idh" ]
+    }
+
+    live_attr_cache_store() { # $1=pid $2=linhas "attrhex id"
+        _lcs_tmp="$SESS/.live_attrs.$$.tmp"
+        printf '%s\n' "$2" | awk -v p="$1" 'NF>=2 {print p, $2, $1}' > "$_lcs_tmp" 2>/dev/null && \
+            mv -f "$_lcs_tmp" "$SESS/live_attrs.cache" 2>/dev/null || rm -f "$_lcs_tmp" 2>/dev/null || true
+    }
+
     live_plugins() {
         _pid="$(app_pid)"
         [ -n "$_pid" ] || return 1
@@ -187,13 +236,25 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
             rm -f "$_lp_out" 2>/dev/null || true
             return 1
         fi
-        sed -n "s/.*attr=\([0-9a-fA-F]*\) id='\([^']*\)'.*/\1 \2/p" "$_lp_out"
+        _lp_res="$(sed -n "s/.*attr=\([0-9a-fA-F]*\) id='\([^']*\)'.*/\1 \2/p" "$_lp_out")"
         rm -f "$_lp_out" 2>/dev/null || true
+        [ -n "$_lp_res" ] && live_attr_cache_store "$_pid" "$_lp_res"
+        printf '%s\n' "$_lp_res"
         return 0
     }
 
-    live_attr_of() { # $1=id
-        live_plugins | awk -v id="$1" '$2==id{print $1}' | tail -1
+    live_attr_of() { # $1=id ; cache de sessao validado por procwrite evita varredura de 366MB
+        _la_id="$1"
+        _la_pid="$(app_pid 2>/dev/null || true)"
+        [ -n "$_la_pid" ] || return 1
+        if [ -x "$PROCWRITE" ] && [ -f "$SESS/live_attrs.cache" ]; then
+            _la_addr="$(awk -v p="$_la_pid" -v i="$_la_id" '$1==p && $2==i {print $3; exit}' "$SESS/live_attrs.cache" 2>/dev/null)"
+            if [ -n "$_la_addr" ] && live_attr_cache_valid "$_la_pid" "$_la_id" "$_la_addr"; then
+                printf '%s' "$_la_addr"
+                return 0
+            fi
+        fi
+        live_plugins | awk -v id="$_la_id" '$2==id{print $1}' | tail -1
     }
 
     live_has_id() {
@@ -274,6 +335,15 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
 
     attr_file_of() { # $1=id
         _want="$1"
+        if [ -f "$ALL_ATTR_FILE" ]; then attr_sync_all >/dev/null 2>&1 || true; fi
+        if [ "$(attr_mode)" = "all" ] && [ -f "$ATTR_CACHE_DIR/$_want.attr" ]; then
+            printf '%s' "$ATTR_CACHE_DIR/$_want.attr"
+            return 0
+        fi
+        if [ "$(attr_mode)" != "all" ] && [ -f "$IPC_PLUGINS_DIR/$_want.attr" ]; then
+            printf '%s' "$IPC_PLUGINS_DIR/$_want.attr"
+            return 0
+        fi
         while IFS= read -r _f; do
             [ -n "$_f" ] || continue
             [ -r "$_f" ] || continue
@@ -295,9 +365,31 @@ EOF
     }
 
     plugin_field() { # $1=id $2=field
-        _f="$(attr_file_of "$1" 2>/dev/null || true)"
+        _pf1_id="$1"; _pf1_k="$2"; _pf1_f=""
+        if [ -f "$ALL_ATTR_FILE" ]; then attr_sync_all >/dev/null 2>&1 || true; fi
+        if [ "$(attr_mode)" = "all" ]; then
+            _pf1_f="$ATTR_CACHE_DIR/$_pf1_id.attr"
+        else
+            _pf1_f="$IPC_PLUGINS_DIR/$_pf1_id.attr"
+        fi
+        if [ -f "$_pf1_f" ]; then attr_file_field "$_pf1_f" "$_pf1_k"; return 0; fi
+        _f="$(attr_file_of "$_pf1_id" 2>/dev/null || true)"
         [ -n "$_f" ] || { printf ''; return 0; }
-        attr_file_field "$_f" "$2"
+        attr_file_field "$_f" "$_pf1_k"
+    }
+
+    plugin_field_fast() { # $1=id $2=field ; caminho direto no cache all/legado
+        _pff_id="$1"; _pff_k="$2"; _pff_f=""
+        if [ "$(attr_mode)" = "all" ]; then
+            _pff_f="$ATTR_CACHE_DIR/$_pff_id.attr"
+        else
+            _pff_f="$IPC_PLUGINS_DIR/$_pff_id.attr"
+        fi
+        if [ -f "$_pff_f" ]; then
+            attr_file_field "$_pff_f" "$_pff_k"
+            return 0
+        fi
+        plugin_field "$_pff_id" "$_pff_k"
     }
 
     plugin_ids_sorted() {
@@ -800,6 +892,44 @@ NDKWATCH
         kill -0 "$_pm_pid" 2>/dev/null || return 1
         [ -r "/proc/$_pm_pid/cmdline" ] || return 1
         tr '\0' ' ' < "/proc/$_pm_pid/cmdline" 2>/dev/null | grep -q -- "$_pm_pat"
+    }
+
+    lock_acquire() { # $1=timeout segundos ; lock por mkdir atomico (sem flock no Roku)
+        if [ "${LOCK_DEPTH:-0}" -gt 0 ]; then
+            LOCK_DEPTH=$((LOCK_DEPTH + 1))
+            return 0
+        fi
+        _lk_to="${1:-60}"; _lk_w=0; _lk_empty=0
+        while ! mkdir "$APPS_LOCK" 2>/dev/null; do
+            _lk_p="$(cat "$APPS_LOCK/pid" 2>/dev/null || true)"
+            if [ -z "$_lk_p" ]; then
+                _lk_empty=$((_lk_empty + 1))
+                if [ "$_lk_empty" -ge 2 ]; then
+                    rm -rf "$APPS_LOCK" 2>/dev/null || true
+                    _lk_empty=0
+                    continue
+                fi
+            elif ! kill -0 "$_lk_p" 2>/dev/null || ! pid_matches "$_lk_p" "apps.sh"; then
+                rm -rf "$APPS_LOCK" 2>/dev/null || true
+                continue
+            fi
+            [ "$_lk_w" -ge "$_lk_to" ] && return 1
+            sleep 1
+            _lk_w=$((_lk_w + 1))
+        done
+        printf '%s\n' "$$" > "$APPS_LOCK/pid" 2>/dev/null || true
+        LOCK_DEPTH=1
+        return 0
+    }
+
+    lock_release() {
+        [ "${LOCK_DEPTH:-0}" -gt 0 ] || return 0
+        LOCK_DEPTH=$((LOCK_DEPTH - 1))
+        [ "$LOCK_DEPTH" -gt 0 ] && return 0
+        if [ "$(cat "$APPS_LOCK/pid" 2>/dev/null || true)" = "$$" ]; then
+            rm -rf "$APPS_LOCK" 2>/dev/null || true
+        fi
+        return 0
     }
 
     meta_set() { # $1=meta $2=key $3=val
@@ -1631,6 +1761,204 @@ EOF
         rm -f "$_apps_tmp" 2>/dev/null || true
     }
 
+    auto_app_needs_repair() { # $1=meta ; 0 = drift/overlay/pacote/attrs/NDK
+        _an_m="$1"
+        _an_id="$(meta_get "$_an_m" id)"
+        _an_rt="$(meta_get "$_an_m" runtime_id)"
+        _an_kind="$(meta_get "$_an_m" kind)"
+        _an_en="$(meta_get "$_an_m" enabled)"
+        [ "$_an_en" = "0" ] && return 1
+        [ -n "$_an_id" ] && [ -n "$_an_rt" ] || return 1
+        [ -f "$PKG_DIR/$_an_id.zip" ] || return 1
+        if [ ! -d "$PLUG_VIEW" ] || [ ! -f "$PLUG_VIEW/.miragem_view" ]; then return 0; fi
+        mounted_at /nvram/plugins || return 0
+        mounted_at "$PLUG_REAL" || return 0
+        [ -f /nvram/plugins/.miragem_view ] || return 0
+        _an_vz="$PLUG_VIEW/$_an_rt.zip"; _an_pz="$PKG_DIR/$_an_id.zip"
+        if [ -f "$_an_vz" ]; then
+            _an_vs="$(wc -c < "$_an_vz" 2>/dev/null | tr -d ' ')"
+            _an_ps="$(wc -c < "$_an_pz" 2>/dev/null | tr -d ' ')"
+            [ -n "$_an_vs" ] && [ "$_an_vs" = "$_an_ps" ] || return 0
+        fi
+        app_pkg_ok "$_an_m" "$_an_rt" || return 0
+        if [ -f "$ALL_ATTR_FILE" ]; then
+            attr_sync_all >/dev/null 2>&1 || return 0
+        fi
+        _an_title="$(plugin_field_fast "$_an_rt" m.title 2>/dev/null || true)"
+        _an_want="$(clip_attr_sso "$(meta_get "$_an_m" title)")"
+        [ -n "$_an_want" ] || _an_want="$(clip_attr_sso "$_an_id")"
+        [ "$(clip_attr_sso "$_an_title")" = "$_an_want" ] || return 0
+        _an_to="$(plugin_field_fast "$_an_rt" m.autoExitTimeoutMinutes 2>/dev/null || true)"
+        [ -z "$_an_to" ] || [ "$_an_to" = "-1" ] || return 0
+        _an_hid="$(plugin_field_fast "$_an_rt" m.hidden 2>/dev/null || true)"
+        _an_whid="$(meta_get "$_an_m" hidden)"
+        if [ "$_an_whid" != "1" ]; then
+            [ -z "$_an_hid" ] || [ "$_an_hid" = "0" ] || return 0
+        fi
+        _an_cls="$(plugin_field_fast "$_an_rt" m.classification 2>/dev/null || true)"
+        [ -z "$_an_cls" ] || [ "$_an_cls" = "Video" ] || return 0
+        _an_th="$(plugin_field_fast "$_an_rt" m._c.has_theme 2>/dev/null || true)"
+        [ -z "$_an_th" ] || [ "$_an_th" = "0" ] || return 0
+        _an_ss="$(plugin_field_fast "$_an_rt" m._c.has_screensaver 2>/dev/null || true)"
+        [ -z "$_an_ss" ] || [ "$_an_ss" = "0" ] || return 0
+        _an_cui="$(plugin_field_fast "$_an_rt" m._c.has_ui 2>/dev/null || true)"
+        [ -z "$_an_cui" ] || [ "$_an_cui" = "1" ] || return 0
+        _an_ui="$(plugin_field_fast "$_an_rt" m.has_ui 2>/dev/null || true)"
+        [ -z "$_an_ui" ] || [ "$_an_ui" = "1" ] || return 0
+        _an_ub="$(plugin_field_fast "$_an_rt" m.usingBytecodeURL 2>/dev/null || true)"
+        [ -z "$_an_ub" ] || [ "$_an_ub" = "0" ] || return 0
+        if [ "$_an_kind" = "ndk" ]; then
+            if [ -f "$ALL_ATTR_FILE" ] && [ "$(attr_mode)" = "all" ]; then
+                _an_ndk="$(plugin_field_fast "$_an_rt" m.ndk_app_path 2>/dev/null || true)"
+                [ -n "$_an_ndk" ] || return 0
+            fi
+            _an_nw="$(cat "$SESS/ndk_watch.pid" 2>/dev/null || true)"
+            pid_matches "$_an_nw" "ndk_overlay_watch.sh" || return 0
+            if [ -x "$PROCWRITE" ] && [ -x "$PTRACEPUT" ]; then
+                _an_gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
+                pid_matches "$_an_gp" "got_patch_loop.sh" || return 0
+            fi
+        fi
+        return 1
+    }
+
+    auto_repair_app() { # $1=id $2=slot
+        _ar_id="$1"; _ar_slot="$2"
+        if ! lock_acquire 12; then
+            log "auto-reapply: lock ocupado; adiando $_ar_id"
+            return 1
+        fi
+        _ar_out="$SESS/auto_reapply.$_ar_id.$$.out"
+        ( MIRAGEM_APPS_INTERNAL_LOCKED=1; cmd_install "$_ar_id" "$_ar_slot" ) > "$_ar_out" 2>&1
+        _ar_rc=$?
+        if grep -q '"ok":true' "$_ar_out" 2>/dev/null; then
+            : > "$AUTO_STATE/$_ar_id.ok" 2>/dev/null || true
+            rm -f "$AUTO_STATE/$_ar_id.skip" 2>/dev/null || true
+            log "auto-reapply: $_ar_id reaplicado com sucesso (slot $_ar_slot)"
+            _ar_okrc=0
+        else
+            log "auto-reapply: falha ao reaplicar $_ar_id (rc=$_ar_rc): $(tr '\n' ' ' < "$_ar_out" 2>/dev/null | cut -c1-240)"
+            _ar_okrc=1
+        fi
+        rm -f "$_ar_out" 2>/dev/null || true
+        lock_release
+        return $_ar_okrc
+    }
+
+    auto_reapply_pass() {
+        for _arp_m in "$APPS_ROOT"/*.meta; do
+            [ -f "$_arp_m" ] || continue
+            _arp_id="$(meta_get "$_arp_m" id)"
+            _arp_slot="$(meta_get "$_arp_m" slot)"
+            _arp_rt="$(meta_get "$_arp_m" runtime_id)"
+            _arp_en="$(meta_get "$_arp_m" enabled)"
+            [ -n "$_arp_id" ] && [ -n "$_arp_rt" ] || continue
+            [ "$_arp_en" = "0" ] && continue
+            _arp_ok="$AUTO_STATE/$_arp_id.ok"
+            _arp_fail="$AUTO_STATE/$_arp_id.fail"
+            _arp_skip="$AUTO_STATE/$_arp_id.skip"
+            if ! auto_app_needs_repair "$_arp_m"; then
+                [ -f "$_arp_ok" ] || : > "$_arp_ok" 2>/dev/null || true
+                rm -f "$_arp_fail" "$_arp_skip" 2>/dev/null || true
+                continue
+            fi
+            if [ ! -f "$_arp_ok" ]; then
+                if [ ! -f "$_arp_skip" ]; then
+                    log "auto-reapply: $_arp_id ($_arp_rt) divergente antes do watcher; ignorando (use apps.sh reapply/install)"
+                    : > "$_arp_skip" 2>/dev/null || true
+                fi
+                continue
+            fi
+            _arp_now="$(date +%s 2>/dev/null || echo 0)"
+            if [ -f "$_arp_fail" ]; then
+                _arp_t="$(cat "$_arp_fail" 2>/dev/null || echo 0)"
+                case "$_arp_t" in ''|*[!0-9]*) _arp_t=0;; esac
+                if [ $((_arp_now - _arp_t)) -lt 30 ] 2>/dev/null; then continue; fi
+            fi
+            log "auto-reapply: drift detectado em $_arp_id (slot $_arp_slot runtime $_arp_rt); reaplicando"
+            if auto_repair_app "$_arp_id" "$_arp_slot"; then
+                rm -f "$_arp_fail" 2>/dev/null || true
+            else
+                printf '%s\n' "$_arp_now" > "$_arp_fail" 2>/dev/null || true
+            fi
+        done
+        return 0
+    }
+
+    auto_daemon_main() {
+        if [ -f "$AUTO_PID" ]; then
+            _ad_old="$(cat "$AUTO_PID" 2>/dev/null || true)"
+            if [ "$_ad_old" != "$$" ] && pid_matches "$_ad_old" "apps.sh __auto_daemon"; then
+                exit 0
+            fi
+        fi
+        mkdir -p "$AUTO_STATE" 2>/dev/null || true
+        printf '%s\n' "$$" > "$AUTO_PID" 2>/dev/null || true
+        _ad_cleanup() {
+            [ "$(cat "$AUTO_PID" 2>/dev/null || true)" = "$$" ] && rm -f "$AUTO_PID" 2>/dev/null || true
+        }
+        trap '_ad_cleanup; exit 0' INT TERM HUP
+        log "auto-reapply: daemon ativo (pid $$)"
+        while :; do
+            [ "$(cat "$AUTO_PID" 2>/dev/null || true)" = "$$" ] || { log "auto-reapply: pidfile removido; encerrando"; exit 0; }
+            _ad_has=0
+            for _ad_mf in "$APPS_ROOT"/*.meta; do
+                [ -f "$_ad_mf" ] && { _ad_has=1; break; }
+            done
+            if [ "$_ad_has" != "1" ]; then
+                rm -rf "$AUTO_STATE" 2>/dev/null || true
+                _ad_cleanup
+                log "auto-reapply: sem apps registrados; watcher encerrado"
+                exit 0
+            fi
+            auto_reapply_pass || true
+            sleep 3
+        done
+    }
+
+    auto_reapply_kill() {
+        if [ -f "$AUTO_PID" ]; then
+            _as_p="$(cat "$AUTO_PID" 2>/dev/null || true)"
+            if pid_matches "$_as_p" "apps.sh __auto_daemon"; then
+                kill "$_as_p" 2>/dev/null || true
+                _as_w=0
+                while pid_matches "$_as_p" "apps.sh __auto_daemon" && [ "$_as_w" -lt 4 ]; do
+                    sleep 1; _as_w=$((_as_w + 1))
+                done
+                pid_matches "$_as_p" "apps.sh __auto_daemon" && kill -9 "$_as_p" 2>/dev/null || true
+            fi
+            rm -f "$AUTO_PID" 2>/dev/null || true
+        fi
+        return 0
+    }
+
+    auto_reapply_start() {
+        mkdir -p "$SESS" 2>/dev/null || true
+        if [ -f "$AUTO_PID" ]; then
+            _as_p="$(cat "$AUTO_PID" 2>/dev/null || true)"
+            if pid_matches "$_as_p" "apps.sh __auto_daemon"; then return 0; fi
+        fi
+        rm -f "$AUTO_PID" "$SESS"/auto_reapply.*.out 2>/dev/null || true
+        MIRAGEM_APPS_ROOT="$APPS_ROOT" MIRAGEM_APPS_SESS="$SESS" \
+        MIRAGEM_APPS_LOG="$LOG" MIRAGEM_IPC_PLUGINS_DIR="$IPC_PLUGINS_DIR" \
+        MIRAGEM_PATCHTOOL="$PATCHTOOL" MIRAGEM_PLUGLIST="$PLUGLIST" \
+        nohup sh "$APP_SELF" __auto_daemon >>"$SESS/auto_reapply.log" 2>&1 </dev/null &
+        printf '%s\n' "$!" > "$AUTO_PID" 2>/dev/null || true
+        log "auto-reapply: watcher iniciado (pid $!)"
+        return 0
+    }
+
+    auto_reapply_restart() {
+        auto_reapply_kill
+        auto_reapply_start
+    }
+
+    auto_reapply_stop() {
+        auto_reapply_kill
+        rm -rf "$AUTO_STATE" 2>/dev/null || true
+        return 0
+    }
+
     tv_read_hex() { # pid addr nbytes -> hex string (mem order)
         /tmp/procwrite "$1" r "$2" "$3" 2>/dev/null | tr -d '\r\n '
     }
@@ -1741,9 +2069,18 @@ EOF
 
     cmd_install() {
         _id="${1:-}"; _slot_arg="${2:-}"; _hidden_req="0"
+        [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" = "1" ] && LOCK_SELF=0
         valid_id "$_id" || tv_die "id invalido"
         [ -z "$_slot_arg" ] || valid_slot "$_slot_arg" || tv_die "slot invalido"
-        need_root; ensure_dirs; ensure_tools
+        need_root; ensure_dirs
+        if [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" = "1" ]; then
+            _cmd_locked=0; LOCK_SELF=0
+        else
+            lock_acquire 60 || tv_die "outro install/reapply em andamento"
+            _cmd_locked=1; LOCK_SELF=1
+        fi
+        ensure_tools
+        ensure_tools_optional
         need_superroot
         _meta="$APPS_ROOT/$_id.meta"
         _existing=0; [ -f "$_meta" ] && _existing=1
@@ -1822,7 +2159,9 @@ EOF
             fi
             _pr_id="$_id"; _pr_pkg="$_pkg"; _pr_md5="$_md5"; _pr_title="$_title"
             reg_write
+            if [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" != "1" ]; then auto_reapply_restart; fi
             _et="$(printf '%s' "$_pr_title" | json_esc)"
+            if [ "$_cmd_locked" = "1" ]; then lock_release; LOCK_SELF=0; fi
             printf '{"ok":true,"already":true,"id":"%s","slot":"%s","runtime_id":"%s","package":"%s","md5":"%s","title":"%s"}\n' \
                 "$_pr_id" "$_old_slot" "$_old_rt" "$_pr_pkg" "$_pr_md5" "$_et"
             return 0
@@ -1952,7 +2291,7 @@ EOF
         if ! grep -q "APPS_PATCH_DONE" "$_pout" 2>/dev/null; then
             tv_die "patch de memoria falhou: $(tr '\n' ' ' < "$_pout" 2>/dev/null | cut -c1-300)"
         fi
-        if ! live_has_id "$_rt"; then
+        if [ "$_rt" != "$_src" ] && ! live_has_id "$_rt"; then
             tv_die "depois do patch, $_rt nao apareceu no Plugins"
         fi
         log "install $_id: retag $_src -> $_rt ok (attr 0x$_attr_hex, pkg $_rt_remote)"
@@ -2008,7 +2347,9 @@ EOF
         fi
         _pr_id="$_id"; _pr_src="$_src"; _pr_rt="$_rt"; _pr_pkg="$_pkg"; _pr_md5="$_md5"; _pr_title="$_title"; _pr_kind="$_kind"; _pr_hidden="$_hidden_req"
         reg_write
+        if [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" != "1" ]; then auto_reapply_restart; fi
         _et="$(printf '%s' "$_pr_title" | json_esc)"
+        if [ "$_cmd_locked" = "1" ]; then lock_release; LOCK_SELF=0; fi
         printf '{"ok":true,"id":"%s","slot":"%s","runtime_id":"%s","package":"%s","md5":"%s","title":"%s","kind":"%s","hidden":%s}\n' \
             "$_pr_id" "$_pr_src" "$_pr_rt" "$_pr_pkg" "$_pr_md5" "$_et" "$_pr_kind" \
             "$( [ "$_pr_hidden" = "1" ] && echo true || echo false )"
@@ -2161,11 +2502,20 @@ EOF
 
     cmd_remove() {
         _id="${1:-}"
+        [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" = "1" ] && LOCK_SELF=0
         valid_id "$_id" || tv_die "id invalido"
-        need_root; ensure_dirs; ensure_tools_optional
+        need_root; ensure_dirs
+        if [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" = "1" ]; then
+            _cmd_locked=0; LOCK_SELF=0
+        else
+            lock_acquire 60 || tv_die "outro install/reapply em andamento"
+            _cmd_locked=1; LOCK_SELF=1
+        fi
+        ensure_tools_optional
         _meta="$APPS_ROOT/$_id.meta"
         if [ ! -f "$_meta" ]; then
             _eid="$(printf '%s' "$_id" | json_esc)"
+            if [ "$_cmd_locked" = "1" ]; then lock_release; LOCK_SELF=0; fi
             printf '{"ok":true,"id":"%s","removed":false,"msg":"app nao instalado"}\n' "$_eid"
             return 0
         fi
@@ -2241,23 +2591,36 @@ EOF
             done
             [ "$_ndk_left" = "1" ] || ndk_watch_stop
         fi
+        rm -f "$AUTO_STATE/$_id.ok" "$AUTO_STATE/$_id.skip" "$AUTO_STATE/$_id.fail" 2>/dev/null || true
         reg_write
-        # se nao restam apps: para daemon GOT e desmonta overlays
+        # se nao restam apps: para daemon GOT/auto-reapply e desmonta overlays
         _left=0
         for _mf in "$APPS_ROOT"/*.meta; do [ -f "$_mf" ] && _left=1; done
         if [ "$_left" = "0" ]; then
+            auto_reapply_stop
             got_patch_stop
             cleanup_overlays_if_unused
         else
+            auto_reapply_start
             got_patch_stop
         fi
         _eid="$(printf '%s' "$_pu_id" | json_esc)"
+        if [ "$_cmd_locked" = "1" ]; then lock_release; LOCK_SELF=0; fi
         printf '{"ok":true,"id":"%s","removed":true,"slot":"%s","runtime_id":"%s","remaining":%s}\n' \
             "$_eid" "$_pu_src" "$_pu_rt" "$_left"
     }
 
     cmd_reapply() {
-        ensure_dirs; need_root; ensure_tools
+        [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" = "1" ] && LOCK_SELF=0
+        ensure_dirs; need_root
+        if [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" = "1" ]; then
+            _cmd_locked=0; LOCK_SELF=0
+        else
+            lock_acquire 60 || tv_die "outro install/reapply em andamento"
+            _cmd_locked=1; LOCK_SELF=1
+        fi
+        ensure_tools
+        ensure_tools_optional
         _ok=0; _fail=0; _first=1
         _outf="$SESS/reapply.$$.out"
         _apps_json=""
@@ -2285,11 +2648,11 @@ EOF
                         mkdir -p /tmp/miragem/store/packages 2>/dev/null || true
                         cp -f "$PKG_DIR/$_aid.zip" "/tmp/miragem/store/packages/$_aid.zip" 2>/dev/null && _mig_ok=1 || true
                     fi
-                    if [ "$_mig_ok" = "1" ] && ( cmd_remove "$_aid" ) > "$_outf" 2>&1; then
+                    if [ "$_mig_ok" = "1" ] && ( MIRAGEM_APPS_INTERNAL_LOCKED=1; cmd_remove "$_aid" ) > "$_outf" 2>&1; then
                         _newslot="$(auto_slot "$_aid" 2>/dev/null || true)"
                         if [ -z "$_newslot" ] || [ "$_newslot" = "$_slot" ]; then
                             log "reapply $_aid: nenhum slot oculto seguro livre (atual $_slot)"
-                        elif ( cmd_install "$_aid" "$_newslot" ) > "$_outf" 2>&1 && grep -q '"ok":true' "$_outf" 2>/dev/null; then
+                        elif ( MIRAGEM_APPS_INTERNAL_LOCKED=1; cmd_install "$_aid" "$_newslot" ) > "$_outf" 2>&1 && grep -q '"ok":true' "$_outf" 2>/dev/null; then
                             _good=1
                             log "reapply $_aid: migrado slot $_slot -> $_newslot"
                             _slot="$_newslot"
@@ -2306,7 +2669,7 @@ EOF
                         ndk_watch_start
                     fi
                 else
-                    if ( cmd_install "$_aid" "$_slot" ) > "$_outf" 2>&1; then
+                    if ( MIRAGEM_APPS_INTERNAL_LOCKED=1; cmd_install "$_aid" "$_slot" ) > "$_outf" 2>&1; then
                         if grep -q '"ok":true' "$_outf" 2>/dev/null; then
                             _good=1
                             grep -q '"already":true' "$_outf" 2>/dev/null && _already="true"
@@ -2327,6 +2690,16 @@ EOF
             done
         done
         rm -f "$_outf" 2>/dev/null || true
+        _any_meta=0
+        for _mf in "$APPS_ROOT"/*.meta; do [ -f "$_mf" ] && _any_meta=1; done
+        if [ "${MIRAGEM_APPS_INTERNAL_LOCKED:-0}" != "1" ]; then
+            if [ "$_any_meta" = "1" ]; then
+                auto_reapply_restart
+            else
+                auto_reapply_stop
+            fi
+        fi
+        if [ "$_cmd_locked" = "1" ]; then lock_release; LOCK_SELF=0; fi
         printf '{"ok":%s,"reapplied":%s,"failed":%s,"apps":[%s]}\n' \
             "$( [ "$_fail" = "0" ] && echo true || echo false )" "$_ok" "$_fail" "$_apps_json"
         [ "$_fail" = "0" ] && return 0 || return 1
@@ -2338,6 +2711,7 @@ EOF
         install) shift; cmd_install "${1:-}" "${2:-}" ;;
         remove|restore) shift; cmd_remove "${1:-}" ;;
         reapply) cmd_reapply ;;
+        __auto_daemon) auto_daemon_main ;;
         *)
             printf '{"ok":false,"error":"uso: apps.sh list-slots|status|install <id> [slot]|remove <id>|reapply"}\n'
             exit 2
