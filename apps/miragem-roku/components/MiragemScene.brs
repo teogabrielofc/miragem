@@ -4807,16 +4807,20 @@ function dynLookupGnuSymbol(v as Object, W as LongInteger, info as Object, d as 
     end for
     return 0
 end function
-function dynFindLibBaseByFake(v as Object, W as LongInteger, startAddr as LongInteger) as LongInteger
+function dynFindLibBaseByFake(st as Object, v as Object, W as LongInteger, startAddr as LongInteger) as LongInteger
     ' enderecos de libc podem passar de 0x7fffffff (LongInteger): nao usar
     ' Int(...) * 4096, que estoura 32-bit e vira pagina negativa.
     page = startAddr - (startAddr mod 4096)
+    okN = 0
+    badN = 0
     for i = 0 to 4096
         if page < W then exit for
         val = dynFaU32(v, W, page)
+        if val >= 0 then okN = okN + 1 else badN = badN + 1
         if val = &h464c457f then return page
         page = page - 4096
     end for
+    dynNote(st, "libcscan start=0x" + dynPtrHex(startAddr) + " buf=0x" + dynPtrHex(W) + " pageFinal=0x" + dynPtrHex(page) + " ok=" + Str(okN).Trim() + " bad=" + Str(badN).Trim())
     return 0
 end function
 function dynPrepareParseJson() as Boolean
@@ -4967,7 +4971,7 @@ function dynPrepareParseJson() as Boolean
         return false
     end if
     print "MIRAGEM: dyn GOT strtod=0x"; dynPtrHex(gotStrtod); " strtod=0x"; dynPtrHex(strtod)
-    buf2 = dynChooseBufBase(strtod, &h400104)
+    buf2 = dynChooseBufBase(strtod, &hF00004)
     if buf2 = 0 then
         dynFailSummary(st, "Discovery dinamica: nao foi possivel escolher janela de leitura para libc (strtod=0x" + dynPtrHex(strtod) + ")")
         return false
@@ -4977,7 +4981,7 @@ function dynPrepareParseJson() as Boolean
         dynFailSummary(st, "Discovery dinamica: falha ao criar fake roByteArray (libc)")
         return false
     end if
-    libcBase = dynFindLibBaseByFake(v2, buf2, strtod)
+    libcBase = dynFindLibBaseByFake(st, v2, buf2, strtod)
     if libcBase = 0 then
         dynFailSummary(st, "Discovery dinamica: base ELF libc nao encontrada a partir de strtod=0x" + dynPtrHex(strtod))
         return false
@@ -5508,6 +5512,11 @@ sub startFallback(reason as String)
     instLogLine("Coleta uname, /proc/version, /etc/BUILD_PLID, /etc/build-info, maps, libs legiveis;")
     instLogLine("testa /proc/kcore, /dev/mtd*, /boot e gera rascunho de alvo. Para o kernel, prefira o update.roku da propria TV (docs/PORTING.md/KERNELS.md).")
     instLogLine("O shell uid501 fica ativo enquanto este app estiver aberto.")
+    ktxtAoc = m.installer.kernelText
+    if ktxtAoc = invalid then ktxtAoc = ""
+    if Instr(1, ktxtAoc, "3.10.108-grsec-rt122") > 0 and (Instr(1, ktxtAoc, "AGG.34E02402A") > 0 or Instr(1, ktxtAoc, "AGH.04E00853A") > 0) then
+        instLogLine("AOC 8300X (8308X/32S5195 ou 8309X/43S5195): experimental/nao validado pelo Miragem; metodo dev-system-spi (/dev/system), SEM GhostLock/gx_bind_soft. Passo a passo manual: docs/AOC-8300X-3.10.108.md; assets no app em pkg:/data/aoc8300x/ (enviar via u501sh 2223).")
+    end if
     renderInstallerView()
     updateFocusVisual()
 end sub

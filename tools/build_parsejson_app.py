@@ -57,6 +57,26 @@ def compile_srpatch_musl():
     raise SystemExit("srpatch exige musl (zig cc -target arm-linux-musleabi ... ou MUSL_CC); build glibc falha no classic 3940X2")
 
 
+def compile_aoc8300x(base, env):
+    """Compila os binarios do exploit experimental AOC 8300X (metodo /dev/system).
+    Ficam em data/aoc8300x/ (fora de bin/ e do catalogo normal); nunca sao executados
+    pelo build. --no-compile preserva os binarios pre-compilados versionados."""
+    aoc_src = os.path.join(ROOT, "exploit", "aoc8300x")
+    aoc_out = os.path.join(APP, "data", "aoc8300x")
+    os.makedirs(aoc_out, exist_ok=True)
+    for name, src in (("aocroot", "aocroot.c"), ("sysr", "sysr.c"),
+                      ("sysw", "sysw.c"), ("zero_grsec", "zero_grsec.c")):
+        out = os.path.join(aoc_out, name)
+        cmd = base + ["-static", "-no-pie", "-o", out, os.path.join(aoc_src, src)]
+        print("[cc] aoc8300x/" + name)
+        subprocess.run(cmd, env=env, check=True)
+        os.chmod(out, 0o755)
+    trig = os.path.join(aoc_out, "trig")
+    with open(trig, "wb") as f:
+        f.write(b"\xff\xff\xff\xff")
+    os.chmod(trig, 0o755)
+
+
 def compile_bins():
     os.makedirs(BIN, exist_ok=True)
     base, env = toolchain()
@@ -71,6 +91,7 @@ def compile_bins():
     cmd = base + ["-no-pie", "-o", os.path.join(BIN, "gx_bind_soft"), os.path.join(SRC, "gx_bind_local.c")]
     print("[cc] gx_bind_soft")
     subprocess.run(cmd, env=env, check=True)
+    compile_aoc8300x(base, env)
 
 
 def copy_asset(src, dst, mode=0o644):
@@ -149,8 +170,43 @@ def make_groom(fake, n, long_len, decoy_len, key_prefix):
     return b"{" + b",".join(parts) + b"}"
 
 
+def stage_aoc_assets():
+    """Empacota fontes/scripts/metadados do exploit experimental AOC 8300X em
+    data/aoc8300x (pkg:/data/aoc8300x no app). Nao entra em bin/, data/targets
+    nem no catalogo normal; o app nao executa esses arquivos automaticamente."""
+    aoc_src = os.path.join(ROOT, "exploit", "aoc8300x")
+    aoc_out = os.path.join(APP, "data", "aoc8300x")
+    os.makedirs(aoc_out, exist_ok=True)
+    for name in ("aoc_poc.h", "aoc_target.h", "aocroot.c", "sysr.c", "sysw.c",
+                 "zero_grsec.c", "boot.sh", "x.sh", "u501_put.py", "u501_exec.py",
+                 "README.md"):
+        src = os.path.join(aoc_src, name)
+        if not os.path.isfile(src):
+            raise SystemExit("asset AOC ausente: %s" % src)
+        dst = os.path.join(aoc_out, name)
+        shutil.copyfile(src, dst)
+        os.chmod(dst, 0o755 if name.endswith((".sh", ".py")) else 0o644)
+    tdir = os.path.join(aoc_out, "targets")
+    os.makedirs(tdir, exist_ok=True)
+    for fn in sorted(os.listdir(os.path.join(aoc_src, "targets"))):
+        if not fn.endswith((".env", ".json")):
+            continue
+        dst = os.path.join(tdir, fn)
+        shutil.copyfile(os.path.join(aoc_src, "targets", fn), dst)
+        os.chmod(dst, 0o644)
+    for src, name in ((os.path.join(ROOT, "aoc_targets.json"), "aoc_targets.json"),
+                      (os.path.join(ROOT, "docs", "AOC-8300X-3.10.108.md"), "AOC-8300X-3.10.108.md")):
+        if not os.path.isfile(src):
+            raise SystemExit("asset AOC ausente: %s" % src)
+        dst = os.path.join(aoc_out, name)
+        shutil.copyfile(src, dst)
+        os.chmod(dst, 0o644)
+    print("aoc8300x: fontes/scripts/metadados em data/aoc8300x (experimental, fora do catalogo)")
+
+
 def stage_assets():
     os.makedirs(BIN, exist_ok=True)
+    stage_aoc_assets()
     tools = os.path.join(ROOT, "tools")
     # payloads e helpers da TV
     copy_bin(os.path.join(tools, "miragemd.arm"), "miragemd", 0o755)
@@ -473,6 +529,17 @@ def build_zip(out):
             p = os.path.join(data_targets, fn)
             if os.path.isfile(p):
                 files.append((p, "data/targets/" + fn, 0o644))
+    # data/aoc8300x/: exploit experimental AOC 8300X (manual/teste, fora do
+    # catalogo normal e nunca roteado para GhostLock/gx_bind_soft).
+    data_aoc = os.path.join(APP, "data", "aoc8300x")
+    if os.path.isdir(data_aoc):
+        for dp, dns, fns in os.walk(data_aoc):
+            dns.sort(); fns.sort()
+            for fn in fns:
+                p = os.path.join(dp, fn)
+                rel = os.path.relpath(p, APP)
+                mode = 0o755 if (os.stat(p).st_mode & 0o111) else 0o644
+                files.append((p, rel, mode))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for p, rel, mode in files:

@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "updated": "2026-12-30",
+  "status": "experimental-unofficial",
+  "hardware_validated_by_miragem": false,
+  "exploit_method": "dev-system-spi",
+  "note": "Registro separado e experimental da familia AOC 8300X (8308X/8309X). NAO faz parte do catalogo normal (kernels.json/site/Studio/instalador), NAO usa GhostLock e NUNCA deve ser roteado para gx_bind_soft/GhostLock. Metodo: ParseJSON UAF para uid 501 + /dev/system (MStar IOCTL_SYS_SPI_LOAD) -> modprobe_path/grsec_lock. Nao validado em hardware pela equipe Miragem; metadados/offsets vieram do patch v2 enviado pelo remetente (2026-12-29). Incertezas: SYS_IOCTL_MAGIC assumido 'S', formato de pcedit -q rokumodel odmmodel nao verificado, sem logs/System.map/vmlinux dos dois builds. Integracao atual e manual/teste (ver docs/AOC-8300X-3.10.108.md e pkg:/data/aoc8300x/).",
+  "targets": [
+    {
+      "id": "aoc8308x-16.0.4.853",
+      "exploit_method": "dev-system-spi",
+      "experimental": true,
+      "hidden": true,
+      "unofficial": true,
+      "hardware_validated_by_miragem": false,
+      "model": "AOC 32S5195 / 8308X",
+      "model_ids": [
+        "8308X",
+        "32S5195"
+      ],
+      "model_numbers": [
+        "8308X"
+      ],
+      "model_names": [
+        "32S5195"
+      ],
+      "hw_models": [
+        "8000X"
+      ],
+      "os": "16.0.4.853",
+      "build": "AGH.04E00853A",
+      "build_suffix": "04E00853A",
+      "plid": "AG",
+      "kernel": "3.10.108-grsec-rt122",
+      "kernel_build": "Sun Oct 25 05:12:40 UTC 2026",
+      "arch": "armv7",
+      "device": "/dev/system",
+      "device_major": 148,
+      "device_mode": "0666",
+      "ioctl": "IOCTL_SYS_SPI_LOAD",
+      "ioctl_magic": "S (assumido; nao verificado no header real)",
+      "offsets": {
+        "modprobe_path": "0xc03f7f3c",
+        "grsec_lock": "0xc043d240"
+      },
+      "gate": {
+        "build_info": "/etc/build-info",
+        "version": "/proc/version",
+        "model": "pcedit -q rokumodel odmmodel",
+        "kernel": "3.10.108-grsec-rt122",
+        "kernel_build": "Sun Oct 25 05:12:40 UTC 2026",
+        "model_number": "8308X",
+        "model_name": "32S5195",
+        "fail_closed": true
+      },
+      "build_collision": "sufixo 04E00853A compartilhado com alvos GhostLock 16.0.4.853 (E4H/AEH/G6H/CRH); casar build completa + model-number/model-name + kernel build, nunca apenas o sufixo",
+      "sender_reported_verified": [
+        "read",
+        "root",
+        "superroot",
+        "persist"
+      ],
+      "verified": [],
+      "artifacts": {
+        "sources": "exploit/aoc8300x/",
+        "target_metadata": "exploit/aoc8300x/targets/aoc8308x-16.0.4.853.json",
+        "doc": "docs/AOC-8300X-3.10.108.md",
+        "app_package": "pkg:/data/aoc8300x/"
+      },
+      "note": "Experimental/nao oficial; nao validado em hardware pela equipe Miragem. O kernel 3.10.108 nao usa GhostLock; proibido chamar gx_bind_soft. Validacao no hardware e logs/evidencias do remetente ainda pendentes."
+    },
+    {
+      "id": "aoc8309x-15.3.4.2402",
+      "exploit_method": "dev-system-spi",
+      "experimental": true,
+      "hidden": true,
+      "unofficial": true,
+      "hardware_validated_by_miragem": false,
+      "model": "AOC 43S5195 / 8309X",
+      "model_ids": [
+        "8309X",
+        "43S5195"
+      ],
+      "model_numbers": [
+        "8309X"
+      ],
+      "model_names": [
+        "43S5195"
+      ],
+      "hw_models": [
+        "8000X"
+      ],
+      "os": "15.3.4.2402",
+      "build": "AGG.34E02402A",
+      "build_suffix": "34E02402A",
+      "plid": "AG",
+      "kernel": "3.10.108-grsec-rt122",
+      "kernel_build": "Thu Jun 25 21:06:41 UTC 2026",
+      "arch": "armv7",
+      "device": "/dev/system",
+      "device_major": 148,
+      "device_mode": "0666",
+      "ioctl": "IOCTL_SYS_SPI_LOAD",
+      "ioctl_magic": "S (assumido; nao verificado no header real)",
+      "offsets": {
+        "modprobe_path": "0xc03f7f3c",
+        "grsec_lock": "0xc043d240"
+      },
+      "gate": {
+        "build_info": "/etc/build-info",
+        "version": "/proc/version",
+        "model": "pcedit -q rokumodel odmmodel",
+        "kernel": "3.10.108-grsec-rt122",
+        "kernel_build": "Thu Jun 25 21:06:41 UTC 2026",
+        "model_number": "8309X",
+        "model_name": "43S5195",
+        "fail_closed": true
+      },
+      "build_collision": "sufixo 34E02402A compartilhado com builds 15.3.4.2402 (DDG); casar build completa + model-number/model-name + kernel build, nunca apenas o sufixo",
+      "sender_reported_verified": [
+        "read",
+        "root",
+        "superroot",
+        "persist"
+      ],
+      "verified": [],
+      "artifacts": {
+        "sources": "exploit/aoc8300x/",
+        "target_metadata": "exploit/aoc8300x/targets/aoc8309x-15.3.4.2402.json",
+        "doc": "docs/AOC-8300X-3.10.108.md",
+        "app_package": "pkg:/data/aoc8300x/"
+      },
+      "note": "Experimental/nao oficial; nao validado em hardware pela equipe Miragem. O kernel 3.10.108 nao usa GhostLock; proibido chamar gx_bind_soft. Validacao no hardware e logs/evidencias do remetente ainda pendentes."
+    }
+  ]
+}

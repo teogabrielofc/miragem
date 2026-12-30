@@ -617,6 +617,104 @@ def test_high_base_kallsyms_range():
     assert got_low["symbols"]["_stext"] == 0x80108000
 
 
+def test_aoc_8300x_integration():
+    """Integracao experimental AOC 8300X (metodo /dev/system, NAO GhostLock)."""
+    import ast, shutil, subprocess, zipfile
+    root = _repo_root()
+    aoc = json.load(open(os.path.join(root, "aoc_targets.json"), encoding="utf-8"))
+    kj = _load_known()
+    assert aoc["status"] == "experimental-unofficial"
+    assert aoc["hardware_validated_by_miragem"] is False
+    assert aoc["exploit_method"] == "dev-system-spi"
+    assert len(aoc["targets"]) == 2
+    ids = [t["id"] for t in aoc["targets"]]
+    assert ids == ["aoc8308x-16.0.4.853", "aoc8309x-15.3.4.2402"], ids
+    assert not any(t["id"] in [k["id"] for k in kj["targets"]] for t in aoc["targets"])
+    assert not any("3.10.108" in str(k.get("kernel", "")) for k in kj["targets"])
+    expect = {
+        "aoc8308x-16.0.4.853": ("8308X", "32S5195", "AGH.04E00853A", "16.0.4.853", "Sun Oct 25 05:12:40 UTC 2026"),
+        "aoc8309x-15.3.4.2402": ("8309X", "43S5195", "AGG.34E02402A", "15.3.4.2402", "Thu Jun 25 21:06:41 UTC 2026"),
+    }
+    for t in aoc["targets"]:
+        mn, md, bld, osv, kbuild = expect[t["id"]]
+        assert t["exploit_method"] == "dev-system-spi"
+        assert t["experimental"] is True and t["hidden"] is True and t["unofficial"] is True
+        assert t["hardware_validated_by_miragem"] is False
+        assert t["verified"] == [] and len(t["sender_reported_verified"]) > 0
+        assert "ghostlock_version" not in t and "superroot" not in t
+        assert t["model_numbers"] == [mn] and t["model_names"] == [md]
+        assert t["model_ids"] == [mn, md]
+        assert t["build"] == bld and t["os"] == osv and t["kernel"] == "3.10.108-grsec-rt122"
+        assert t["kernel_build"] == kbuild and t["arch"] == "armv7"
+        assert t["device"] == "/dev/system" and t["ioctl"] == "IOCTL_SYS_SPI_LOAD"
+        assert t["offsets"] == {"modprobe_path": "0xc03f7f3c", "grsec_lock": "0xc043d240"}
+        assert t["gate"]["fail_closed"] is True
+        # metadados do patch (json/env) coerentes e marcados como nao validados pelo Miragem
+        jf = os.path.join(root, "exploit", "aoc8300x", "targets", t["id"] + ".json")
+        ef = os.path.join(root, "exploit", "aoc8300x", "targets", t["id"] + ".env")
+        pj = json.load(open(jf, encoding="utf-8"))
+        assert pj["experimental"] is True and pj["hidden"] is True and pj["hardware_validated_by_miragem"] is False
+        assert pj["verified"] == [] and pj["sender_reported_verified"]
+        assert pj["model_numbers"] == [mn] and pj["model_names"] == [md]
+        assert pj["build"] == bld and pj["kernel"] == "3.10.108-grsec-rt122"
+        env = {}
+        for line in open(ef, encoding="utf-8"):
+            line = line.strip()
+            if "=" in line:
+                k, v = line.split("=", 1)
+                env[k] = v
+        assert env["id"] == t["id"] and env["exploit_method"] == "dev-system-spi"
+        assert env["experimental"] == "1" and env["hidden"] == "1" and env["hardware_validated_by_miragem"] == "0"
+        assert env["verified"] == "" and env["sender_reported_verified"]
+        assert env["model_numbers"] == mn and env["model_names"] == md
+        assert env["build"] == bld and env["kernel"] == "3.10.108-grsec-rt122"
+        assert "ghostlock_version" not in env
+    # codigo-fonte/headers
+    h = open(os.path.join(root, "exploit", "aoc8300x", "aoc_target.h"), encoding="utf-8").read()
+    for s in ("AGG.34E02402A", "AGH.04E00853A", "8309X", "43S5195", "8308X", "32S5195",
+              "3.10.108-grsec-rt122", "0xc03f7f3cU", "0xc043d240U"):
+        assert s in h, s
+    poc = open(os.path.join(root, "exploit", "aoc8300x", "aoc_poc.h"), encoding="utf-8").read()
+    assert "_IOWR('S', 0x70, int)" in poc and "/dev/system" in poc
+    # sintaxe de scripts/python
+    for fn in ("boot.sh", "x.sh"):
+        p = os.path.join(root, "exploit", "aoc8300x", fn)
+        r = subprocess.run(["sh", "-n", p], capture_output=True, text=True)
+        assert r.returncode == 0, (fn, r.stderr)
+    for fn in ("u501_put.py", "u501_exec.py"):
+        ast.parse(open(os.path.join(root, "exploit", "aoc8300x", fn), encoding="utf-8").read())
+    # assets empacotados no app (fontes, scripts, metadados e binarios ARM estaticos)
+    data_aoc = os.path.join(root, "apps", "miragem-roku", "data", "aoc8300x")
+    for fn in ("aocroot", "sysr", "sysw", "zero_grsec", "trig", "aoc_targets.json",
+               "AOC-8300X-3.10.108.md", "README.md", "aocroot.c", "aoc_target.h",
+               "aoc_poc.h", "boot.sh", "x.sh", "u501_put.py", "u501_exec.py",
+               "targets/aoc8308x-16.0.4.853.env", "targets/aoc8309x-15.3.4.2402.json"):
+        p = os.path.join(data_aoc, fn)
+        assert os.path.isfile(p) and os.path.getsize(p) > 0, p
+    for fn in ("aocroot", "sysr", "sysw", "zero_grsec"):
+        b = open(os.path.join(data_aoc, fn), "rb").read(20)
+        assert b[:4] == b"\x7fELF", fn
+        assert struct.unpack("<H", b[18:20])[0] == 40, fn + " ARM ELF"
+        assert (os.stat(os.path.join(data_aoc, fn)).st_mode & 0o111) != 0, fn + " executavel"
+    assert open(os.path.join(data_aoc, "trig"), "rb").read() == b"\xff\xff\xff\xff"
+    assert json.load(open(os.path.join(data_aoc, "aoc_targets.json"), encoding="utf-8")) == aoc
+    # sem alvo AOC no catalogo/persistencia V2 do app
+    assert not [f for f in os.listdir(os.path.join(root, "apps", "miragem-roku", "data", "targets")) if f.startswith("aoc")]
+    # ZIP local (quando presente) contem os assets e nao mexe em bin/ nem data/targets/
+    zip_path = os.path.join(root, "apps", "miragem-roku", "dist", "miragem-roku.zip")
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as z:
+            names = set(z.namelist())
+            for fn in ("data/aoc8300x/aocroot", "data/aoc8300x/trig", "data/aoc8300x/aoc_targets.json",
+                       "data/aoc8300x/AOC-8300X-3.10.108.md", "data/aoc8300x/targets/aoc8308x-16.0.4.853.json"):
+                assert fn in names, fn
+            assert "bin/aocroot" not in names
+            assert not any(n.startswith("data/targets/aoc") for n in names)
+            brs = z.read("components/MiragemScene.brs").decode("utf-8")
+            assert "&hF00004" in brs and "libcscan start=0x" in brs
+            assert "AOC 8300X" in brs and "SEM GhostLock/gx_bind_soft" in brs
+
+
 def main():
     test_uimage_crc()
     test_aimage_and_scan()
@@ -628,6 +726,7 @@ def main():
     test_target_config_c_rules()
     test_high_base_kallsyms_range()
     test_helper_read_closed_fds()
+    test_aoc_8300x_integration()
     print("OK: testes leves de fallback_kernel.py passaram")
 
 
