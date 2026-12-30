@@ -32,6 +32,20 @@ persistente em flash/partição).
    `0x42006fc8`, slot 2 (`hasPerm`) em `0x42006fd0`; o gadget
    `movs r0,#1; bx lr` fica em `0x4117a235` (Thumb). O patch é de sessão, em
    memória, nos processos `Application` e `SdkLauncher`.
+6. Slots de tema/screensaver (mesmo `hidden=1`) herdam
+   `m.autoExitTimeoutMinutes=60` (apps de loja também têm 60; `dev` tem 120;
+   Roku Media Player tem `-1`). O `apps.sh` não limpava esse atributo, então o
+   Roku podia encerrar o app por inatividade (`EXIT_IDLE_AUTO_EXIT`) — o
+   Ária saiu sozinho ~5 min após o launch de 19:24 com `aria_ndk` vivo, sem
+   OOM/crash do processo nativo e com `Application: foreground plugin none`.
+   Além disso, o Roku restaurou o pacote+attrs originais do slot de tema
+   `291714` às 19:53:48 (`291714.zip` voltou ao md5 do tema "Folhas
+   tropicais" e `all.attr` foi regravado), então slots de tema/screensaver
+   precisam de detecção de drift/reaplicação.
+7. O `roku_display_helper` do Ária gera coredump no teardown (SIGTERM/Home),
+   inclusive no exit normal reproduzido às 20:15; é um bug do app (limpeza
+   DirectFB), não a causa do encerramento — o `aria_ndk` permanece vivo até o
+   teardown e não há crash/OOM registrado para ele.
 
 ## O que mudou
 
@@ -62,12 +76,25 @@ persistente em flash/partição).
   - `is_1534()` por `/tmp/miragem/target.env` ou `/etc/build-info`.
   - `write_patch_script` com branch 1534 usando `patchtool attrset` (título,
     descrição, hidden, classification, `_c.has_theme/ui`, versões, theme vazio,
-    `usingBytecodeURL`, etc.) + `setndk`; sem `rawstr`/offsets antigos.
+    `usingBytecodeURL`, **`autoExitTimeoutMinutes=-1`**, etc.) + `setndk`; sem
+    `rawstr`/offsets antigos. O branch legado e `write_patched_attr_json`
+    também gravam `autoExitTimeoutMinutes=-1`, e `remove` restaura o original.
   - `ndk_allow_patch`/`got_patch_start`/`got_patch_stop`: watcher que aplica o
     gadget `hasPerm` em `Application`/`SdkLauncher` (patch e restore).
+    `got_patch=1` é gravado no meta de apps NDK e o stop só desliga o loop se
+    não restar nenhum app NDK; pidfiles são validados pelo cmdline
+    (`pid_matches`) antes de `kill -0`/`kill` (evita PID reutilizado/stale).
   - Watcher NDK extrai o zip para `/tmp/miragem/ndk_exec/<id>` (755), monta
     bind sobre `pkg:` e mantém modo 775; sync de `all.attr` via
-    `pluglist --attrs-split`.
+    `pluglist --attrs-split` em diretório temporário + troca atômica; remove o
+    pidfile ao sair quando não restam apps NDK.
+  - `ensure_plugin_overlay` reidrata na view os zips dos apps já registrados
+    (`rehydrate_view_zips`) ao recriar o overlay, em vez de perder apps
+    anteriores (ex.: Doom sumia e ficava apontando para o zip original).
+  - `app_pkg_ok` confere o md5 do zip ativo contra o meta; `status`/`reapply`
+    tratam attr ou pacote restaurado como app não aplicado. Reinstalação de
+    app existente preserva `backup/<id>/attr.dump`/`original.attr.json`/
+    `original.pkg.zip` para o `remove` restaurar o slot original, não o retag.
   - Loops que liam `/proc/*/cmdline` foram trocados por pidfiles/lista segura
     de `/proc` (um processo preso em D-state pode bloquear a leitura de
     `cmdline`).
@@ -98,6 +125,14 @@ persistente em flash/partição).
   (1280×720 BGRA): biblioteca, álbum, Now Playing (capa/progresso), pausa,
   letras e fila; áudio ALSA `hw:0,1` em `RUNNING` (48 kHz S16_LE, 2 canais).
 - Exit via Home encerra app/helpers sem resíduos de processo e sem ban.
+- Reaplicação do Ária em `291714` com o fix (2026-12-30 20:15): attr vivo e
+  `all.attr` com `title=Ária`, `hidden=0`, `classification=Video`,
+  `theme` removido, `autoExitTimeoutMinutes=-1`, `ndk_app_path=/bin/aria_ndk`
+  e zip md5 `979f43f93847c84ebd2b94f1e25c281d`. Launch por ECP → `aria_ndk` +
+  `roku_display_helper` + `roku_input_helper` vivos, watcher re-bound
+  `pkg:`; após Home, `all.attr` regravado pelo `Application` manteve
+  `title=Ária` e `autoExitTimeoutMinutes=-1`. Doom/`696778` não foi alterado.
+  `remove`/restore completo continua não exercitado nesta rodada.
 
 ## Observações / limites
 

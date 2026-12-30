@@ -277,6 +277,7 @@ def test_patch_cache(binpath, td):
     (ipc / "all.attr").write_bytes(fixture_bytes())
     base = td / "patch_run"; (base / "sess").mkdir(parents=True)
     orig_dump = "0 key='title' val='Theme Hidden' vstr=0 vptr=0 vlen=12\n" \
+                "0 key='autoExitTimeoutMinutes' val='60' vstr=0 vptr=0 vlen=2\n" \
                 "0 key='description' val='SECRET' vstr=0 vptr=0 vlen=6\n"
     (base / "orig.dump").write_text(orig_dump)
     script = base / "t.sh"
@@ -288,18 +289,47 @@ def test_patch_cache(binpath, td):
                       "\naf=\"$(attr_file_of 696778)\"\n"
                       "[ -n \"$af\" ] || { echo NOFILE; exit 1; }\n"
                       "cp -f \"$af\" \"%s/original.attr.json\"\n"
+                      "sed -i 's/\"m.title\"/\"m.autoExitTimeoutMinutes\":\"60\",\"m.title\"/' \"%s/original.attr.json\"\n"
                       "write_patched_attr_json \"%s/new.json\" \"%s/original.attr.json\" \"%s/orig.dump\" \"NewTitle\" \"NewDesc\" 1 0 1 \"fhd,hd\" 696778 696778 /nvram/plugins/696778.zip \"\" || { echo PATCHFAIL; exit 1; }\n"
                       "cat \"%s/new.json\" > \"$af\"\n"
                       "printf 'ID=%%s\\n' \"$(attr_file_field \"$af\" _id)\"\n"
                       "printf 'TITLE=%%s\\n' \"$(plugin_field 696778 m.title)\"\n"
+                      "printf 'TIMEOUT=%%s\\n' \"$(plugin_field 696778 m.autoExitTimeoutMinutes)\"\n"
                       "printf 'PKG=%%s\\n' \"$(attr_file_field \"$af\" _pkg_path)\"\n"
-                      "printf 'AF=%%s\\n' \"$af\"\n" % (base, base, base, base, base))
+                      "printf 'AF=%%s\\n' \"$af\"\n" % (base, base, base, base, base, base))
     r = run(["sh", str(script)])
     vals = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
     check("write_patched_attr_json em cache", r.returncode == 0 and vals.get("ID") == "696778"
-          and vals.get("TITLE") == "NewTitle", (r.returncode, r.stdout, r.stderr))
+          and vals.get("TITLE") == "NewTitle" and vals.get("TIMEOUT") == "-1", (r.returncode, r.stdout, r.stderr))
     check("cache attr permanece no diretorio de sessao", vals.get("AF", "").startswith(str(base / "sess" / "attrs")), vals)
     check("attr_file_of continua encontrando apos patch", Path(vals.get("AF", "/nonexistent")).exists())
+
+def test_pkg_check(td):
+    print("== apps.sh: app_pkg_ok (zip restaurado/stale) ==")
+    apps_text = APPS.read_text()
+    try:
+        body = extract_funcs(apps_text, ["meta_get", "file_md5", "app_pkg_ok"])
+    except SystemExit as e:
+        check("extrai funcoes app_pkg_ok", False, e); return
+    view = td / "pkgview"; view.mkdir()
+    meta = td / "aria.meta"
+    z = view / "291714.zip"
+    z.write_bytes(b"aria-package")
+    import hashlib
+    good = hashlib.md5(b"aria-package").hexdigest()
+    meta.write_text("id=aria\nruntime_id=291714\nmd5=%s\n" % good)
+    script = td / "pkg.sh"
+    script.write_text("#!/bin/sh\nset -u\nPLUG_VIEW=%s\n%s\n"
+                      "app_pkg_ok %s 291714 && echo GOOD || echo BAD\n"
+                      "app_pkg_ok %s 696778 && echo GOOD2 || echo BAD2\n" % (view, body, meta, meta))
+    r = run(["sh", str(script)])
+    lines = r.stdout.split()
+    check("app_pkg_ok md5 confere", r.returncode == 0 and hashlib.md5(z.read_bytes()).hexdigest() == good
+          and lines[:1] == ["GOOD"] and lines[1:2] == ["BAD2"], (r.returncode, r.stdout, r.stderr))
+    z.write_bytes(b"original-theme")
+    r = run(["sh", str(script)])
+    check("app_pkg_ok detecta zip restaurado", r.returncode == 0 and r.stdout.split()[:1] == ["BAD"],
+          (r.returncode, r.stdout, r.stderr))
 
 def test_static():
     print("== estatico/sintaxe ==")
@@ -308,6 +338,10 @@ def test_static():
     check("apps.sh sem loop antigo direto no install", "for _f in /tmp/ipc/plugins/*.attr" not in apps)
     check("apps.sh mantem attr_json/restore", "write_patched_attr_json" in apps and "original.attr.json" in apps)
     check("apps.sh tem branch 1534 + setndk + vtable", "is_1534" in apps and "setndk" in apps and "1534" in apps)
+    check("apps.sh limpa autoExitTimeoutMinutes (-1)", apps.count('_set autoExitTimeoutMinutes "-1"') >= 2
+          and 'autoExitTimeoutMinutes "-1"' in apps and "autoExitTimeoutMinutes" in apps.split("_keys=")[1][:200])
+    check("apps.sh valida pkg md5/rehydrate/watcher pids", "app_pkg_ok" in apps
+          and "rehydrate_view_zips" in apps and "pid_matches" in apps and "ndk_overlay_watch.sh" in apps)
     for f in ["tools/apps.sh", "tools/zipapp_apply.sh", "tools/dlna_apply.sh",
               "apps/miragem-roku/bin/apps.sh", "apps/miragem-roku/bin/zipapp_apply.sh",
               "apps/miragem-roku/bin/dlna_apply.sh"]:
@@ -350,6 +384,7 @@ def main():
             test_process_discovery(hostbin, fixture, td)
         test_apps_integration(hostbin, td)
         test_patch_cache(hostbin, td)
+        test_pkg_check(td)
         test_static()
         qemu = shutil.which("qemu-arm")
         if qemu and ARM_BIN.exists():

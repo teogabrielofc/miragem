@@ -469,7 +469,7 @@ EOF
         mkdir -p "$SESS" /tmp/miragem 2>/dev/null || true
         if [ -f "$SESS/ndk_watch.pid" ] && [ -f "$SESS/ndk_overlay_watch.sh" ]; then
             _wp="$(cat "$SESS/ndk_watch.pid" 2>/dev/null || true)"
-            if [ -n "$_wp" ] && kill -0 "$_wp" 2>/dev/null; then return 0; fi
+            if pid_matches "$_wp" "ndk_overlay_watch.sh"; then return 0; fi
         fi
         cat > "$SESS/ndk_overlay_watch.sh" <<'NDKWATCH'
 #!/bin/sh
@@ -495,9 +495,21 @@ sync_attrs() {
     _sig=$(md5sum "$ALL_ATTR" 2>/dev/null | awk '{print $1}')
     [ -n "$_sig" ] || return 0
     [ "$_sig" = "$(cat "$ATTR_CACHE/.source" 2>/dev/null)" ] && return 0
-    mkdir -p "$ATTR_CACHE" 2>/dev/null || return 0
-    if "$_pl" --attrs-split "$ALL_ATTR" "$ATTR_CACHE" >/dev/null 2>&1; then
-        printf '%s\n' "$_sig" > "$ATTR_CACHE/.source" 2>/dev/null || true
+    _tmp="$ATTR_CACHE.tmp.$$"
+    _old="$ATTR_CACHE.old.$$"
+    rm -rf "$_tmp" "$_old" 2>/dev/null
+    mkdir -p "$_tmp" 2>/dev/null || return 0
+    if "$_pl" --attrs-split "$ALL_ATTR" "$_tmp" >/dev/null 2>&1; then
+        printf '%s\n' "$_sig" > "$_tmp/.source" 2>/dev/null || true
+        [ -d "$ATTR_CACHE" ] && mv "$ATTR_CACHE" "$_old" 2>/dev/null || true
+        if mv "$_tmp" "$ATTR_CACHE" 2>/dev/null; then
+            rm -rf "$_old" 2>/dev/null
+        else
+            rm -rf "$_tmp" 2>/dev/null
+            [ -d "$_old" ] && mv "$_old" "$ATTR_CACHE" 2>/dev/null || true
+        fi
+    else
+        rm -rf "$_tmp" 2>/dev/null
     fi
 }
 fix_mode() {
@@ -577,7 +589,10 @@ while :; do
             fi
         done
     done
-    [ "$any_ndk" = "1" ] || exit 0
+    if [ "$any_ndk" != "1" ]; then
+        [ "$(cat /tmp/miragem/apps/ndk_watch.pid 2>/dev/null)" = "$$" ] && rm -f /tmp/miragem/apps/ndk_watch.pid 2>/dev/null
+        exit 0
+    fi
     sleep 1
 done
 NDKWATCH
@@ -592,7 +607,7 @@ NDKWATCH
         _running=""
         if [ -f "$SESS/ndk_watch.pid" ]; then
             _wp="$(cat "$SESS/ndk_watch.pid" 2>/dev/null || true)"
-            [ -n "$_wp" ] && kill -0 "$_wp" 2>/dev/null && _running="1"
+            pid_matches "$_wp" "ndk_overlay_watch.sh" && _running="1"
         fi
         if [ -z "$_running" ]; then
             nohup sh "$SESS/ndk_overlay_watch.sh" >"$SESS/ndk_overlay_watch.stderr" 2>&1 </dev/null &
@@ -606,7 +621,7 @@ NDKWATCH
         _pf="$SESS/ndk_watch.pid"
         if [ -f "$_pf" ]; then
             _wp="$(cat "$_pf" 2>/dev/null || true)"
-            [ -n "$_wp" ] && kill "$_wp" 2>/dev/null || true
+            pid_matches "$_wp" "ndk_overlay_watch.sh" && kill "$_wp" 2>/dev/null || true
             rm -f "$_pf" 2>/dev/null || true
         fi
         _un=0
@@ -655,6 +670,30 @@ NDKWATCH
         return 0
     }
 
+    rehydrate_view_zips() { # restaura na view os zips dos apps registrados (rebuild do overlay)
+        [ -f "$PLUG_VIEW/.miragem_view" ] || return 0
+        for _rvf in "$APPS_ROOT"/*.meta; do
+            [ -f "$_rvf" ] || continue
+            _rvid="$(meta_get "$_rvf" id)"
+            _rvrt="$(meta_get "$_rvf" runtime_id)"
+            [ -n "$_rvid" ] && [ -n "$_rvrt" ] || continue
+            _rvpkg="$PKG_DIR/$_rvid.zip"
+            [ -f "$_rvpkg" ] || continue
+            _rvmd5="$(meta_get "$_rvf" md5)"
+            [ -n "$_rvmd5" ] || _rvmd5="$(file_md5 "$_rvpkg")"
+            _rvz="$PLUG_VIEW/$_rvrt.zip"
+            if [ "$(file_md5 "$_rvz" 2>/dev/null)" = "$_rvmd5" ]; then continue; fi
+            [ -L "$_rvz" ] && rm -f "$_rvz" 2>/dev/null
+            if cp -f "$_rvpkg" "$_rvz.tmp.$$" 2>/dev/null && chmod 644 "$_rvz.tmp.$$" 2>/dev/null && mv -f "$_rvz.tmp.$$" "$_rvz" 2>/dev/null; then
+                log "overlay: zip de $_rvid ($_rvrt) restaurado na view"
+            else
+                rm -f "$_rvz.tmp.$$" 2>/dev/null || true
+                log "aviso: falha ao restaurar zip de $_rvid na view"
+            fi
+        done
+        return 0
+    }
+
     ensure_plugin_overlay() {
         mkdir -p "$SESS" 2>/dev/null || return 1
         # nosso overlay valido: view marcada e real_plugins montado
@@ -679,6 +718,7 @@ NDKWATCH
             fi
         done
         : > "$PLUG_VIEW/.miragem_view" 2>/dev/null || true
+        rehydrate_view_zips
         mount --bind "$PLUG_VIEW" /nvram/plugins 2>/dev/null || return 1
         mounted_at /nvram/plugins || return 1
         [ -f /nvram/plugins/.miragem_view ] || return 1
@@ -754,6 +794,14 @@ NDKWATCH
         sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1
     }
 
+    pid_matches() { # $1=pid $2=padrao no cmdline: evita matar PID reutilizado/stale
+        _pm_pid="$1"; _pm_pat="$2"
+        [ -n "$_pm_pid" ] || return 1
+        kill -0 "$_pm_pid" 2>/dev/null || return 1
+        [ -r "/proc/$_pm_pid/cmdline" ] || return 1
+        tr '\0' ' ' < "/proc/$_pm_pid/cmdline" 2>/dev/null | grep -q -- "$_pm_pat"
+    }
+
     meta_set() { # $1=meta $2=key $3=val
         _mt="$1.$$.tmp"
         awk -v k="$2" -v v="$3" 'BEGIN{done=0} $0 ~ "^"k"=" {print k"="v; done=1; next} {print} END{if(!done) print k"="v}' "$1" > "$_mt" 2>/dev/null && mv -f "$_mt" "$1" 2>/dev/null || rm -f "$_mt" 2>/dev/null
@@ -823,6 +871,17 @@ NDKWATCH
 
     file_md5() {
         md5sum "$1" 2>/dev/null | awk '{print $1}'
+    }
+
+    app_pkg_ok() { # $1=meta $2=runtime_id ; confere zip ativo contra md5 do registro
+        _ap_m="$1"; _ap_rt="$2"
+        [ -n "$_ap_rt" ] || return 1
+        _ap_want="$(meta_get "$_ap_m" md5)"
+        [ -n "$_ap_want" ] || return 1
+        _ap_f="$PLUG_VIEW/$_ap_rt.zip"
+        [ -f "$_ap_f" ] || _ap_f="/nvram/plugins/$_ap_rt.zip"
+        [ -f "$_ap_f" ] || return 1
+        [ "$(file_md5 "$_ap_f")" = "$_ap_want" ]
     }
 
     validate_zip() {
@@ -1040,9 +1099,12 @@ EOF
         if [ "$_aa_live_title" = "$_aa_want" ]; then
             _aa_ui="$(attr_dump_val "$_aa_dump" has_ui 2>/dev/null || true)"
             _aa_ub="$(attr_dump_val "$_aa_dump" usingBytecodeURL 2>/dev/null || true)"
+            _aa_to="$(attr_dump_val "$_aa_dump" autoExitTimeoutMinutes 2>/dev/null || true)"
             if [ -z "$_aa_ui" ] || [ "$_aa_ui" = "1" ]; then
                 if [ -z "$_aa_ub" ] || [ "$_aa_ub" = "0" ]; then
-                    _aa_ok=1
+                    if [ -z "$_aa_to" ] || [ "$_aa_to" = "-1" ]; then
+                        _aa_ok=1
+                    fi
                 fi
             fi
         fi
@@ -1090,6 +1152,9 @@ EOF
         if _wp_has title; then _wp_set title "$(clip_attr_sso "$_wp_title")"; fi
         if _wp_has classification; then _wp_set classification "Video"; fi
         if _wp_has hidden; then _wp_set hidden "0"; fi
+        # slots de tema/screensaver herdam autoExitTimeoutMinutes=60; sem isso
+        # o Roku encerra o app por inatividade (EXIT_IDLE_AUTO_EXIT). -1 desliga.
+        if _wp_has autoExitTimeoutMinutes; then _wp_set autoExitTimeoutMinutes "-1"; fi
         if _wp_has _c.has_theme; then _wp_set _c.has_theme "0"; fi
         if _wp_has _c.has_ui; then _wp_set _c.has_ui "1"; fi
         if _wp_has _c.has_screensaver; then _wp_set _c.has_screensaver "0"; fi
@@ -1146,6 +1211,7 @@ EOF
                 _set title "$_title"
                 _set classification "Video"
                 _set hidden "0"
+                _set autoExitTimeoutMinutes "-1"
                 _set _c.has_theme "0"
                 _set _c.has_ui "1"
                 _set _c.has_screensaver "0"
@@ -1194,6 +1260,7 @@ EOF
             _set title "$(clip_attr_sso "$_title")"
             _set classification "Video"
             _set hidden "0"
+            _set autoExitTimeoutMinutes "-1"
             _set _c.has_theme "0"
             _set _c.has_ui "1"
             _set _c.has_screensaver "0"
@@ -1240,7 +1307,7 @@ EOF
         if is_1534; then
             if [ -f "$GOT_LOOP" ] && grep -q 'VTB1534' "$GOT_LOOP" 2>/dev/null && [ -f "$SESS/got.pid" ]; then
                 _gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
-                if [ -n "$_gp" ] && kill -0 "$_gp" 2>/dev/null; then
+                if pid_matches "$_gp" "got_patch_loop.sh"; then
                     : > "$GOT_NEED" 2>/dev/null || true
                     return 0
                 fi
@@ -1269,7 +1336,7 @@ GOTEOF
             : > "$GOT_NEED" 2>/dev/null || true
             if [ -f "$SESS/got.pid" ]; then
                 _gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
-                [ -n "$_gp" ] && kill "$_gp" 2>/dev/null || true
+                pid_matches "$_gp" "got_patch_loop.sh" && kill "$_gp" 2>/dev/null || true
             fi
             nohup sh "$GOT_LOOP" >"$SESS/got_patch.log" 2>&1 </dev/null &
             printf '%s\n' "$!" > "$SESS/got.pid" 2>/dev/null || true
@@ -1297,7 +1364,7 @@ GOTEOF
         _running=""
         if [ -f "$SESS/got.pid" ]; then
             _gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
-            [ -n "$_gp" ] && kill -0 "$_gp" 2>/dev/null && _running="1"
+            pid_matches "$_gp" "got_patch_loop.sh" && _running="1"
         fi
         if [ -z "$_running" ]; then
             nohup sh "$GOT_LOOP" >"$SESS/got_patch.log" 2>&1 </dev/null &
@@ -1311,13 +1378,15 @@ GOTEOF
         _other=0
         for _mf in "$APPS_ROOT"/*.meta; do
             [ -f "$_mf" ] || continue
-            [ "$(meta_get "$_mf" got_patch)" = "1" ] && _other=1
+            if [ "$(meta_get "$_mf" kind)" = "ndk" ] || [ "$(meta_get "$_mf" got_patch)" = "1" ]; then
+                _other=1
+            fi
         done
         [ "$_other" = "1" ] && return 0
         rm -f "$GOT_NEED" 2>/dev/null || true
         if [ -f "$SESS/got.pid" ]; then
             _gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
-            [ -n "$_gp" ] && kill "$_gp" 2>/dev/null || true
+            pid_matches "$_gp" "got_patch_loop.sh" && kill "$_gp" 2>/dev/null || true
             rm -f "$SESS/got.pid" 2>/dev/null || true
         fi
         sleep 1
@@ -1539,7 +1608,7 @@ EOF
             [ -n "$_id" ] || continue
             _live="false"
             if [ -n "$_live_ids" ] && printf '%s\n' "$_live_ids" | grep -qx "$_rt"; then
-                if app_is_applied "$_mf" "$_rt"; then _live="true"; fi
+                if app_is_applied "$_mf" "$_rt" && app_pkg_ok "$_mf" "$_rt"; then _live="true"; fi
             fi
             _present="false"; [ -f "$PKG_DIR/$_id.zip" ] && _present="true"
             _ok="true"; [ "$_live" = "true" ] || _ok="false"
@@ -1747,6 +1816,8 @@ EOF
                     ndk_watch_stop
                     rm -rf "/tmp/miragem/ndk_exec/$_id" 2>/dev/null || true
                 fi
+                meta_set "$_meta" got_patch "1"
+                got_patch_start
                 ndk_watch_start
             fi
             _pr_id="$_id"; _pr_pkg="$_pkg"; _pr_md5="$_md5"; _pr_title="$_title"
@@ -1810,7 +1881,9 @@ EOF
         [ -n "$_orig_pkg" ] || _orig_pkg="/nvram/plugins/$_src.zip"
         [ "$_src" = "dev" ] && [ ! -e "$_orig_pkg" ] && _orig_pkg="/nvram/incoming/dev.zip"
 
-        # backup do slot original antes do retag
+        # backup do slot original antes do retag. Em reinstall/upgrade de app
+        # existente preserva o backup original (attr.dump/original.attr.json)
+        # para remove/restore nao herdarem o attr ja retagado.
         _bk="$BK_DIR/$_id"
         mkdir -p "$_bk" 2>/dev/null || tv_die "falha ao criar backup em $_bk"
         _attr_hex="$(live_attr_of "$_rt" 2>/dev/null || true)"
@@ -1818,31 +1891,39 @@ EOF
             _attr_hex="$(live_attr_of "$_src" 2>/dev/null || true)"
         fi
         [ -n "$_attr_hex" ] || tv_die "slot $_src nao encontrado no Plugins em memoria (Application pid $_pid)"
-        if ! attr_dump_to "$_pid" "$_attr_hex" "$_bk/attr.dump"; then
-            tv_die "falha ao ler PluginAttributes de $_src (attr 0x$_attr_hex)"
+        if [ ! -f "$_bk/attr.dump" ]; then
+            if ! attr_dump_to "$_pid" "$_attr_hex" "$_bk/attr.dump"; then
+                tv_die "falha ao ler PluginAttributes de $_src (attr 0x$_attr_hex)"
+            fi
         fi
         _dt="$(attr_dump_val "$_bk/attr.dump" title 2>/dev/null || true)"
         [ -n "$_dt" ] && _orig_title="$_dt"
-        [ -n "$_afile" ] && cp -f "$_afile" "$_bk/original.attr.json" 2>/dev/null || true
-        if [ -f "$_orig_pkg" ]; then
-            _osz="$(wc -c < "$_orig_pkg" 2>/dev/null | tr -d ' ')"
-            if [ -n "$_osz" ] && [ "$_osz" -le 4194304 ]; then
-                cp -p "$_orig_pkg" "$_bk/original.pkg.zip" 2>/dev/null || true
-            fi
-            file_md5 "$_orig_pkg" > "$_bk/original.pkg.md5" 2>/dev/null || true
+        if [ ! -f "$_bk/original.attr.json" ] && [ -n "$_afile" ]; then
+            cp -f "$_afile" "$_bk/original.attr.json" 2>/dev/null || true
         fi
-        cp -p "$DB_REAL" "$_bk/system.conf.db.pre" 2>/dev/null || true
-        {
-            printf 'app_id=%s\n' "$_id"
-            printf 'source_slot=%s\n' "$_src"
-            printf 'runtime_id=%s\n' "$_rt"
-            printf 'original_attr=0x%s\n' "$_attr_hex"
-            printf 'original_id=%s\n' "$_src"
-            printf 'original_pkg=%s\n' "$_orig_pkg"
-            printf 'original_title=%s\n' "$_orig_title"
-            printf 'original_plugin_order=%s\n' "$(linkdb_get PluginOrder 2>/dev/null)"
-            printf 'original_home_order=%s\n' "$(linkdb_get HomeScreenVisibleTileOrder 2>/dev/null)"
-        } > "$_bk/meta.env" 2>/dev/null || true
+        if [ -f "$_orig_pkg" ]; then
+            if [ ! -f "$_bk/original.pkg.zip" ]; then
+                _osz="$(wc -c < "$_orig_pkg" 2>/dev/null | tr -d ' ')"
+                if [ -n "$_osz" ] && [ "$_osz" -le 4194304 ]; then
+                    cp -p "$_orig_pkg" "$_bk/original.pkg.zip" 2>/dev/null || true
+                fi
+            fi
+            [ -f "$_bk/original.pkg.md5" ] || file_md5 "$_orig_pkg" > "$_bk/original.pkg.md5" 2>/dev/null || true
+        fi
+        [ -f "$_bk/system.conf.db.pre" ] || cp -p "$DB_REAL" "$_bk/system.conf.db.pre" 2>/dev/null || true
+        if [ ! -f "$_bk/meta.env" ]; then
+            {
+                printf 'app_id=%s\n' "$_id"
+                printf 'source_slot=%s\n' "$_src"
+                printf 'runtime_id=%s\n' "$_rt"
+                printf 'original_attr=0x%s\n' "$_attr_hex"
+                printf 'original_id=%s\n' "$_src"
+                printf 'original_pkg=%s\n' "$_orig_pkg"
+                printf 'original_title=%s\n' "$_orig_title"
+                printf 'original_plugin_order=%s\n' "$(linkdb_get PluginOrder 2>/dev/null)"
+                printf 'original_home_order=%s\n' "$(linkdb_get HomeScreenVisibleTileOrder 2>/dev/null)"
+            } > "$_bk/meta.env" 2>/dev/null || true
+        fi
 
         # zip na view da sessao (caminho visivel /nvram/plugins/<rt>.zip)
         _view_zip="$PLUG_VIEW/$_rt.zip"
@@ -1918,7 +1999,7 @@ EOF
             printf 'installed_at=%s\n' "$_now"
             printf 'linkdb_po_added=%s\n' "$_po_added"
             printf 'linkdb_ho_added=%s\n' "$_ho_added"
-            printf 'got_patch=0\n' 
+            if [ -n "$_ndk_path" ]; then printf 'got_patch=1\n'; else printf 'got_patch=0\n'; fi
         } > "$_meta.tmp.$$" 2>/dev/null && mv -f "$_meta.tmp.$$" "$_meta" 2>/dev/null || { rm -f "$_meta.tmp.$$"; tv_die "falha ao gravar registro $_id"; }
         if [ -n "$_ndk_path" ]; then
             ndk_watch_stop
@@ -1989,7 +2070,7 @@ EOF
                 log "remove: aviso falha ao renomear ndk_app_path -> ndk_libs_required"
             fi
         fi
-        _keys="title classification hidden _c.has_theme _c.has_ui _c.has_screensaver has_ui major_version minor_version build_version theme theme_resolutions theme_thumb_fhd theme_thumb_hd ui_resolutions description usingBytecodeURL bytecodeURL bytecodeVersion ndk_libs_required SDKLauncherSupported"
+        _keys="title classification hidden autoExitTimeoutMinutes _c.has_theme _c.has_ui _c.has_screensaver has_ui major_version minor_version build_version theme theme_resolutions theme_thumb_fhd theme_thumb_hd ui_resolutions description usingBytecodeURL bytecodeURL bytecodeVersion ndk_libs_required SDKLauncherSupported"
         _bad=0
         for _k in $_keys; do
             grep -q "key='$_k'" "$_dump" 2>/dev/null || continue
@@ -2218,8 +2299,12 @@ EOF
                     else
                         log "reapply $_aid: falha ao preparar migracao (pacote ausente/remove)"
                     fi
-                elif [ -n "$_rt" ] && live_has_id "$_rt" && app_is_applied "$_mf" "$_rt"; then
+                elif [ -n "$_rt" ] && live_has_id "$_rt" && app_is_applied "$_mf" "$_rt" && app_pkg_ok "$_mf" "$_rt"; then
                     _good=1; _already="true"
+                    if [ "$(meta_get "$_mf" kind)" = "ndk" ]; then
+                        got_patch_start
+                        ndk_watch_start
+                    fi
                 else
                     if ( cmd_install "$_aid" "$_slot" ) > "$_outf" 2>&1; then
                         if grep -q '"ok":true' "$_outf" 2>/dev/null; then
