@@ -30,6 +30,7 @@ for _a in "$@"; do
 done
 case "${MIRAGEM_BOOTSTRAP:-0}" in 1|true|yes|on) BOOTSTRAP=1;; esac
 PLUGIN_POC="${MIRAGEM_PLUGIN_POC:-/home/teogabriel/roku-2/roku/analysis/plugin-poc}"
+HELPER_PLUGLIST="${MIRAGEM_PLUGLIST_BIN:-$HERE/pluglist.arm}"
 NATIVE_POC="${MIRAGEM_NATIVE_POC:-/home/teogabriel/roku-2/roku/analysis/native-poc}"
 
 mkdir -p "$DIR" 2>/dev/null
@@ -142,8 +143,10 @@ sync_apps_min() {  # prepara /tmp/miragem + apps.sh/bootstrap/store na TV (root)
             python3 "$HERE/tvcmd.py" "cp -f /tmp/miragem/store/index.json /nvram/miragem/store/index.json; chmod 644 /tmp/miragem/store/index.json /nvram/miragem/store/index.json" >/dev/null 2>&1 || true
     fi
     for _n in patchtool pluglist attrdump; do
-        [ -f "$PLUGIN_POC/$_n" ] || continue
-        python3 "$HERE/tvput.py" "/tmp/miragem/bin/$_n" "$PLUGIN_POC/$_n" >/dev/null 2>&1 && \
+        _psrc="$PLUGIN_POC/$_n"
+        if [ "$_n" = "pluglist" ] && [ -f "$HELPER_PLUGLIST" ]; then _psrc="$HELPER_PLUGLIST"; fi
+        [ -f "$_psrc" ] || continue
+        python3 "$HERE/tvput.py" "/tmp/miragem/bin/$_n" "$_psrc" >/dev/null 2>&1 && \
             python3 "$HERE/tvcmd.py" "cp -f /tmp/miragem/bin/$_n /nvram/miragem/bin/$_n; chmod 755 /nvram/miragem/bin/$_n" >/dev/null 2>&1 || true
     done
     for _n in procwrite ptraceput; do

@@ -37,7 +37,10 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     BK_DIR="$APPS_ROOT/backups"
     REG_JSON="$APPS_ROOT/registry.json"
     SESS="${MIRAGEM_APPS_SESS:-/tmp/miragem/apps}"
-    LOG="/tmp/miragem/apps.log"
+    LOG="${MIRAGEM_APPS_LOG:-/tmp/miragem/apps.log}"
+    IPC_PLUGINS_DIR="${MIRAGEM_IPC_PLUGINS_DIR:-/tmp/ipc/plugins}"
+    ALL_ATTR_FILE="$IPC_PLUGINS_DIR/all.attr"
+    ATTR_CACHE_DIR="$SESS/attrs"
     PLUG_REAL="$SESS/real_plugins"
     PLUG_VIEW="$SESS/plugin_view"
     DB_REAL="/nvram/system.conf.db"
@@ -46,8 +49,8 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     DB_BASE_PERSIST="$APPS_ROOT/backups/linkdb.baseline"
     DB_MODE_FILE="$SESS/db_mode"
     REPO_OBJ="0x41d1ada0"
-    PATCHTOOL="/tmp/patchtool"
-    PLUGLIST="/tmp/pluglist"
+    PATCHTOOL="${MIRAGEM_PATCHTOOL:-/tmp/patchtool}"
+    PLUGLIST="${MIRAGEM_PLUGLIST:-/tmp/pluglist}"
     PROCWRITE="/tmp/procwrite"
     PTRACEPUT="/tmp/ptraceput"
     GOT_LOOP="$SESS/got_patch_loop.sh"
@@ -56,7 +59,8 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     LOG_READY=0
 
     log() {
-        mkdir -p /tmp/miragem 2>/dev/null
+        _ldir="${LOG%/*}"
+        [ "$_ldir" = "$LOG" ] || mkdir -p "$_ldir" 2>/dev/null || true
         printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '?')" "$*" >>"$LOG" 2>/dev/null || true
     }
 
@@ -106,7 +110,9 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     }
 
     ensure_dirs() {
-        mkdir -p /tmp/miragem "$SESS" "$APPS_ROOT" "$PKG_DIR" "$BK_DIR" 2>/dev/null || \
+        _ldir="${LOG%/*}"
+        [ "$_ldir" = "$LOG" ] || mkdir -p "$_ldir" 2>/dev/null || true
+        mkdir -p "$SESS" "$APPS_ROOT" "$PKG_DIR" "$BK_DIR" 2>/dev/null || \
             tv_die "nao consegui criar diretorios de apps na TV"
     }
 
@@ -137,14 +143,18 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
 
     copy_tool() {
         _n="$1"
-        if [ -x "/tmp/$_n" ]; then return 0; fi
         for _d in /nvram/miragem/bin /tmp/miragem/bin; do
             if [ -f "$_d/$_n" ]; then
-                cp -f "$_d/$_n" "/tmp/$_n" 2>/dev/null || continue
-                chmod 755 "/tmp/$_n" 2>/dev/null || true
+                _srcm="$(md5sum "$_d/$_n" 2>/dev/null | awk '{print $1}')"
+                _dstm="$(md5sum "/tmp/$_n" 2>/dev/null | awk '{print $1}')"
+                if [ ! -x "/tmp/$_n" ] || [ -z "$_srcm" ] || [ "$_srcm" != "$_dstm" ]; then
+                    cp -f "$_d/$_n" "/tmp/$_n" 2>/dev/null || continue
+                    chmod 755 "/tmp/$_n" 2>/dev/null || true
+                fi
                 if [ -x "/tmp/$_n" ]; then return 0; fi
             fi
         done
+        [ -x "/tmp/$_n" ] && return 0
         return 1
     }
 
@@ -165,7 +175,15 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     live_plugins() {
         _pid="$(app_pid)"
         [ -n "$_pid" ] || return 1
-        "$PLUGLIST" "$_pid" 2>/dev/null | sed -n "s/.*attr=\([0-9a-fA-F]*\) id='\([^']*\)'.*/\1 \2/p"
+        [ -x "$PLUGLIST" ] || return 1
+        _lp_out="$SESS/live_plugins.$$.out"
+        if ! "$PLUGLIST" "$_pid" >"$_lp_out" 2>/dev/null; then
+            rm -f "$_lp_out" 2>/dev/null || true
+            return 1
+        fi
+        sed -n "s/.*attr=\([0-9a-fA-F]*\) id='\([^']*\)'.*/\1 \2/p" "$_lp_out"
+        rm -f "$_lp_out" 2>/dev/null || true
+        return 0
     }
 
     live_attr_of() { # $1=id
@@ -177,14 +195,89 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
         [ -n "$_a" ]
     }
 
+    attr_has_legacy_files() {
+        for _f in "$IPC_PLUGINS_DIR"/*.attr; do
+            [ -f "$_f" ] || continue
+            [ "$_f" = "$ALL_ATTR_FILE" ] && continue
+            return 0
+        done
+        return 1
+    }
+
+    attr_mode() {
+        if [ -f "$ALL_ATTR_FILE" ] && ! attr_has_legacy_files; then
+            printf 'all'
+        else
+            printf 'legacy'
+        fi
+    }
+
+    # all.attr (15.3.4+) e um blob binario com os atributos concatenados.
+    # O parser fica no pluglist (--attrs-split) e extrai um JSON por plugin
+    # em cache de sessao; o formato antigo (*.attr + repository.data) segue
+    # funcionando sem conversao.
+    attr_sync_all() {
+        [ -f "$ALL_ATTR_FILE" ] || return 0
+        mkdir -p "$ATTR_CACHE_DIR" 2>/dev/null || return 1
+        _asig="$(md5sum "$ALL_ATTR_FILE" 2>/dev/null | awk '{print $1}')"
+        [ -n "$_asig" ] || _asig="$(wc -c < "$ALL_ATTR_FILE" 2>/dev/null | tr -d ' ')"
+        [ -n "$_asig" ] || return 1
+        if [ "$(cat "$ATTR_CACHE_DIR/.source" 2>/dev/null || true)" = "$ALL_ATTR_FILE|$_asig" ]; then
+            return 0
+        fi
+        if [ ! -x "$PLUGLIST" ]; then copy_tool pluglist >/dev/null 2>&1 || true; fi
+        if [ -x "$PLUGLIST" ]; then
+            _atmp="${ATTR_CACHE_DIR}.tmp.$$"
+            rm -rf "$_atmp" 2>/dev/null || true
+            if mkdir -p "$_atmp" 2>/dev/null && "$PLUGLIST" --attrs-split "$ALL_ATTR_FILE" "$_atmp" >/dev/null 2>&1; then
+                _aold="${ATTR_CACHE_DIR}.old.$$"
+                rm -rf "$_aold" 2>/dev/null || true
+                if [ -d "$ATTR_CACHE_DIR" ]; then mv "$ATTR_CACHE_DIR" "$_aold" 2>/dev/null || true; fi
+                if mv "$_atmp" "$ATTR_CACHE_DIR" 2>/dev/null; then
+                    printf '%s|%s\n' "$ALL_ATTR_FILE" "$_asig" > "$ATTR_CACHE_DIR/.source"
+                    rm -rf "$_aold" 2>/dev/null || true
+                    _an="$(ls "$ATTR_CACHE_DIR"/*.attr 2>/dev/null | wc -l | tr -d ' ')"
+                    log "attrs: all.attr sincronizado (${_an:-0} plugins)"
+                    return 0
+                fi
+                rm -rf "$_atmp" 2>/dev/null || true
+                if [ -d "$_aold" ]; then mv "$_aold" "$ATTR_CACHE_DIR" 2>/dev/null || true; fi
+            else
+                rm -rf "$_atmp" 2>/dev/null || true
+            fi
+        fi
+        log "aviso: falha ao interpretar $ALL_ATTR_FILE (pluglist --attrs-split)"
+        return 1
+    }
+
+    attr_files_list() {
+        if [ "$(attr_mode)" = "all" ]; then
+            attr_sync_all >/dev/null 2>&1 || true
+            for _f in "$ATTR_CACHE_DIR"/*.attr; do
+                [ -f "$_f" ] || continue
+                [ -r "$_f" ] && printf '%s\n' "$_f"
+            done
+        else
+            for _f in "$IPC_PLUGINS_DIR"/*.attr; do
+                [ -f "$_f" ] || continue
+                [ "$_f" = "$ALL_ATTR_FILE" ] && continue
+                [ -r "$_f" ] && printf '%s\n' "$_f"
+            done
+        fi
+    }
+
     attr_file_of() { # $1=id
-        for _f in /tmp/ipc/plugins/*.attr; do
+        _want="$1"
+        while IFS= read -r _f; do
+            [ -n "$_f" ] || continue
             [ -r "$_f" ] || continue
             _got="$(awk -v k='"_id":"' '
                 { i=index($0,k); if(i){ s=substr($0,i+length(k)); j=index(s,"\""); if(j){ print substr(s,1,j-1); exit } } }
             ' "$_f" 2>/dev/null)"
-            if [ "$_got" = "$1" ]; then printf '%s' "$_f"; return 0; fi
-        done
+            if [ "$_got" = "$_want" ]; then printf '%s' "$_f"; return 0; fi
+        done <<EOF
+$(attr_files_list)
+EOF
         return 1
     }
 
@@ -202,8 +295,18 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
     }
 
     plugin_ids_sorted() {
-        # usa a lista viva do PluginManager (attr files em /tmp/ipc podem ficar defasados apos retag/restore)
-        live_plugins 2>/dev/null | awk '{print $2}' | LC_ALL=C sort -u
+        # usa a lista viva do PluginManager e tambem os attrs em disco/cache
+        # (all.attr/attr files podem estar mais completos que a memoria)
+        {
+            live_plugins 2>/dev/null | awk '{print $2}'
+            while IFS= read -r _f; do
+                [ -n "$_f" ] || continue
+                _id="$(attr_file_field "$_f" _id)"
+                [ -n "$_id" ] && printf '%s\n' "$_id"
+            done <<EOF
+$(attr_files_list)
+EOF
+        } | awk 'NF' | LC_ALL=C sort -u
     }
 
     str_lt() { # a < b lexicografico
@@ -370,10 +473,27 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
 APPS_ROOT=/nvram/miragem/apps
 PKG_DIR=$APPS_ROOT/packages
 EXEC_ROOT=/tmp/miragem/ndk_exec
+ATTR_CACHE=/tmp/miragem/apps/attr_watch
+ALL_ATTR=/tmp/ipc/plugins/all.attr
+PLUG=/tmp/pluglist
 LOG=/tmp/miragem/apps/ndk_overlay_watch.log
 mkdir -p "$EXEC_ROOT" 2>/dev/null
 chmod 755 /tmp/miragem "$EXEC_ROOT" 2>/dev/null || true
 wlog() { printf '[%s] %s\n' "$(date '+%H:%M:%S' 2>/dev/null)" "$*" >> "$LOG" 2>/dev/null; }
+sync_attrs() {
+    [ -f "$ALL_ATTR" ] || return 0
+    _pl=/tmp/pluglist
+    [ -x "$_pl" ] || _pl=/nvram/miragem/bin/pluglist
+    [ -x "$_pl" ] || _pl=/tmp/miragem/bin/pluglist
+    [ -x "$_pl" ] || return 0
+    _sig=$(md5sum "$ALL_ATTR" 2>/dev/null | awk '{print $1}')
+    [ -n "$_sig" ] || return 0
+    [ "$_sig" = "$(cat "$ATTR_CACHE/.source" 2>/dev/null)" ] && return 0
+    mkdir -p "$ATTR_CACHE" 2>/dev/null || return 0
+    if "$_pl" --attrs-split "$ALL_ATTR" "$ATTR_CACHE" >/dev/null 2>&1; then
+        printf '%s\n' "$_sig" > "$ATTR_CACHE/.source" 2>/dev/null || true
+    fi
+}
 fix_mode() {
     [ -d "$1" ] || return 0
     _m=$(ls -ld "$1" 2>/dev/null | awk '{print $1}')
@@ -427,9 +547,11 @@ while :; do
                 continue
             fi
         fi
+        sync_attrs
         ip=""
-        for af in /tmp/ipc/plugins/*.attr; do
+        for af in "$ATTR_CACHE"/*.attr /tmp/ipc/plugins/*.attr; do
             [ -f "$af" ] || continue
+            [ "$af" = "/tmp/ipc/plugins/all.attr" ] && continue
             if grep -q "\"_id\":\"$rt\"" "$af" 2>/dev/null; then
                 ip=$(sed -n 's/.*"_install_path":"\([^"]*\)".*/\1/p' "$af" 2>/dev/null)
                 [ -n "$ip" ] && break
@@ -810,11 +932,18 @@ NDKWATCH
         # 2) base_app opcional do catalogo (titulo do app base, quando houver)
         _base="$(store_field "$_aid" base_app)"
         if [ -n "$_base" ]; then
-            _hit="$(for _f in /tmp/ipc/plugins/*.attr; do
+            _bneed="$(printf '%s' "$_base" | tr 'A-Z' 'a-z')"
+            _hit="$(while IFS= read -r _f; do
+                [ -n "$_f" ] || continue
                 [ -r "$_f" ] || continue
                 _t="$(attr_file_field "$_f" m.title | tr 'A-Z' 'a-z')"
-                case "$_t" in *"$(printf '%s' "$_base" | tr 'A-Z' 'a-z')"*) attr_file_field "$_f" _id; break;; esac
-            done)"
+                case "$_t" in
+                    *"$_bneed"*) attr_file_field "$_f" _id; break;;
+                esac
+            done <<EOF
+$(attr_files_list)
+EOF
+)"
             [ -n "$_hit" ] && { printf '%s' "$_hit"; return 0; }
         fi
         # 3) slot seguro (PoC multi-plugin 696778 primeiro, depois themes/screensavers)
@@ -822,7 +951,8 @@ NDKWATCH
             _u="$(find_used_slot 696778 "$_aid" 2>/dev/null || true)"
             [ -z "$_u" ] && { printf '696778'; return 0; }
         fi
-        for _f in /tmp/ipc/plugins/*.attr; do
+        while IFS= read -r _f; do
+            [ -n "$_f" ] || continue
             [ -r "$_f" ] || continue
             _sid="$(attr_file_field "$_f" _id)"
             [ -n "$_sid" ] || continue
@@ -830,7 +960,9 @@ NDKWATCH
                 _u="$(find_used_slot "$_sid" "$_aid" 2>/dev/null || true)"
                 [ -z "$_u" ] && { printf '%s' "$_sid"; return 0; }
             fi
-        done
+        done <<EOF
+$(attr_files_list)
+EOF
         return 1
     }
 
@@ -1168,7 +1300,17 @@ GOTEOF
         _tsv="$SESS/slots.$$.tsv"
         _ranked="$SESS/slots.$$.ranked"
         _json="$SESS/slots.$$.json"
+        _allattrs="$SESS/slots.$$.attrs"
         : > "$_tsv" 2>/dev/null || tv_die "sem espaco em /tmp"
+        : > "$_allattrs" 2>/dev/null || tv_die "sem espaco em /tmp"
+        while IFS= read -r _af; do
+            [ -n "$_af" ] || continue
+            [ -r "$_af" ] || continue
+            cat "$_af" >> "$_allattrs" 2>/dev/null || true
+            printf '\n' >> "$_allattrs"
+        done <<EOF
+$(attr_files_list)
+EOF
         awk -v SEP="$SEP" '
             function jget(s,k,   pat,i,rest,j){
                 pat = "\"" k "\":\""
@@ -1180,7 +1322,7 @@ GOTEOF
             {
                 id=jget($0,"_id"); if(!id) next
                 print id SEP jget($0,"m.title") SEP jget($0,"m.hidden") SEP jget($0,"m._c.has_ui") SEP jget($0,"m._c.has_theme") SEP jget($0,"m._c.has_screensaver") SEP jget($0,"m.classification") SEP jget($0,"m.channelVersionType") SEP jget($0,"m.ndk_app_path") SEP jget($0,"_location") SEP jget($0,"m.rom_only") SEP jget($0,"m.bs_libs_provided") SEP jget($0,"m.sg_component_libs_provided") SEP jget($0,"_pkg_path") SEP jget($0,"m.major_version") SEP jget($0,"m.minor_version") SEP jget($0,"m.build_version")
-            }' /tmp/ipc/plugins/*.attr > "$_tsv" 2>/dev/null
+            }' "$_allattrs" > "$_tsv" 2>/dev/null
         : > "$_ranked"
         while IFS="$SEP" read -r _id _title _hid _ui _th _ss _cls _typ _ndk _loc _rom _libs _slibs _pkg _maj _min _bld; do
             [ -n "$_id" ] || continue
@@ -1258,7 +1400,7 @@ GOTEOF
             done < "$_ranked.s"
             printf ']}\n'
         }
-        rm -f "$_tsv" "$_ranked" "$_ranked.s" 2>/dev/null || true
+        rm -f "$_tsv" "$_ranked" "$_ranked.s" "$_allattrs" 2>/dev/null || true
     }
 
     cmd_status() {
@@ -2189,9 +2331,12 @@ def sync_tv_assets():
         (os.environ.get("MIRAGEM_PLUGIN_POC", "/home/teogabriel/roku-2/roku/analysis/plugin-poc"), ["patchtool", "pluglist", "attrdump"]),
         (os.path.join(os.environ.get("MIRAGEM_NATIVE_POC", "/home/teogabriel/roku-2/roku/analysis/native-poc"), "tools"), ["procwrite", "ptraceput", "patch_got_ndk.sh"]),
     ]
+    repo_pluglist = os.path.join(HERE, "pluglist.arm")
     for d, names in candidates:
         for n in names:
             lp = os.path.join(d, n)
+            if n == "pluglist" and os.path.isfile(repo_pluglist):
+                lp = repo_pluglist
             if not os.path.isfile(lp):
                 continue
             mode = "755"

@@ -118,9 +118,12 @@ slot_dir_remote() { # $1 = slot
     local slot="$1" out f
     out="$(tv "awk -F'\"' -v id='$slot' '\$2==id{print \$4; exit}' /tmp/ipc/plugins/repository.data 2>/dev/null" | grep -v '^[[:space:]]*$' | tail -1)"
     if [ -z "$out" ]; then
-        f="$(tv "grep -l '\"_id\":\"$slot\"' /tmp/ipc/plugins/*.attr 2>/dev/null | head -1" | grep -v '^[[:space:]]*$' | tail -1)"
+        out="$(tv "pl=/tmp/pluglist; [ -x \"\$pl\" ] || pl=/tmp/miragem/bin/pluglist; [ -x \"\$pl\" ] || pl=/nvram/miragem/bin/pluglist; if [ -x \"\$pl\" ] && [ -f /tmp/ipc/plugins/all.attr ]; then \"\$pl\" --attrs-field /tmp/ipc/plugins/all.attr '$slot' _install_path 2>/dev/null | head -1; fi" | grep -v '^[[:space:]]*$' | tail -1)"
+    fi
+    if [ -z "$out" ]; then
+        f="$(tv "grep -l '\"_id\":\"$slot\"' /tmp/ipc/plugins/*.attr 2>/dev/null | grep -v 'all.attr' | head -1" | grep -v '^[[:space:]]*$' | tail -1)"
         if [ -n "$f" ]; then
-            out="$(tv "sed -n 's/.*\"_install_path\":\"\\([^\"]*\\)\".*/\\1/p' '$f' | head -1" | grep -v '^[[:space:]]*$' | tail -1)"
+            out="$(tv "sed -n 's/.*\"_install_path\":\"\([^\"]*\)\".*/\\1/p' '$f' | head -1" | grep -v '^[[:space:]]*$' | tail -1)"
         fi
     fi
     printf '%s' "$out"

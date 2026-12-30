@@ -28,8 +28,22 @@ slot_dir() {
     [ -f /tmp/ipc/plugins/repository.data ] && \
         d=$(awk -F'"' -v id="$SLOT" '$2==id{print $4; exit}' /tmp/ipc/plugins/repository.data 2>/dev/null)
     if [ -z "$d" ]; then
-        f=$(grep -l "\"_id\":\"$SLOT\"" "$ATTRS"/*.attr 2>/dev/null | head -1)
-        [ -n "$f" ] && d=$(sed -n 's/.*"_install_path":"\([^"]*\)".*/\1/p' "$f" | head -1)
+        pl=/tmp/pluglist
+        [ -x "$pl" ] || pl=/tmp/miragem/bin/pluglist
+        [ -x "$pl" ] || pl=/nvram/miragem/bin/pluglist
+        if [ -x "$pl" ] && [ -f "$ATTRS/all.attr" ]; then
+            d=$("$pl" --attrs-field "$ATTRS/all.attr" "$SLOT" _install_path 2>/dev/null | head -1 | tr -d '\r')
+        fi
+    fi
+    if [ -z "$d" ]; then
+        for f in "$ATTRS"/*.attr; do
+            [ -f "$f" ] || continue
+            [ "$f" = "$ATTRS/all.attr" ] && continue
+            if grep -q "\"_id\":\"$SLOT\"" "$f" 2>/dev/null; then
+                d=$(sed -n 's/.*"_install_path":"\([^"]*\)".*/\1/p' "$f" | head -1)
+                [ -n "$d" ] && break
+            fi
+        done
     fi
     printf '%s' "$d"
 }
