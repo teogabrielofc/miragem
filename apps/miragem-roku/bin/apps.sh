@@ -83,6 +83,12 @@ if [ "${MIRAGEM_APPS_TV:-0}" = "1" ]; then
         cat "/proc/sys/kernel/grsecurity/$1" 2>/dev/null | tr -d '\r\n '
     }
 
+    is_1534() {
+        grep -q 'h536x-15.3.4' /tmp/miragem/target.env 2>/dev/null && return 0
+        grep -q '34E02402A' /etc/build-info 2>/dev/null && return 0
+        return 1
+    }
+
     need_superroot() {
         _ft="$(srval chroot_findtask)"
         _mt="$(srval chroot_deny_mount)"
@@ -584,11 +590,10 @@ NDKWATCH
             _un=$((_un + 1))
         done
         _running=""
-        for _p in /proc/[0-9]*; do
-            [ -d "$_p" ] || continue
-            _cmd="$(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null || true)"
-            case "$_cmd" in *"$SESS/ndk_overlay_watch.sh"*) _running="1"; break;; esac
-        done
+        if [ -f "$SESS/ndk_watch.pid" ]; then
+            _wp="$(cat "$SESS/ndk_watch.pid" 2>/dev/null || true)"
+            [ -n "$_wp" ] && kill -0 "$_wp" 2>/dev/null && _running="1"
+        fi
         if [ -z "$_running" ]; then
             nohup sh "$SESS/ndk_overlay_watch.sh" >"$SESS/ndk_overlay_watch.stderr" 2>&1 </dev/null &
             printf '%s\n' "$!" > "$SESS/ndk_watch.pid" 2>/dev/null || true
@@ -604,11 +609,6 @@ NDKWATCH
             [ -n "$_wp" ] && kill "$_wp" 2>/dev/null || true
             rm -f "$_pf" 2>/dev/null || true
         fi
-        for _p in /proc/[0-9]*; do
-            [ -d "$_p" ] || continue
-            _cmd="$(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null || true)"
-            case "$_cmd" in *"ndk_overlay_watch.sh"*) kill "${_p#/proc/}" 2>/dev/null || true;; esac
-        done
         _un=0
         while [ "$_un" -lt 12 ]; do
             _mp="$(awk '$4 ~ /\/miragem\/ndk_exec\// {print $5; exit}' /proc/self/mountinfo 2>/dev/null || true)"
@@ -1126,6 +1126,56 @@ EOF
         _min="$(meta_get "$_pm" minor)"; [ -n "$_min" ] || _min=0
         _bld="$(meta_get "$_pm" build)"; [ -n "$_bld" ] || _bld=1
         _ui="$(meta_get "$_pm" ui_resolutions)"; [ -n "$_ui" ] || _ui="fhd,hd"
+        _layout="$("$PATCHTOOL" "$_pid" layout "0x$_attr" 2>/dev/null || true)"
+        if [ "$_layout" = "1534" ]; then
+            : > "$_out"
+            {
+                printf '#!/bin/sh\n'
+                printf 'set +e\n'
+                printf 'PT=%s\n' "$(shq "$PATCHTOOL")"
+                printf 'PID=%s\n' "$_pid"
+                printf 'p(){ "$PT" "$PID" "$@"; }\n'
+                printf 'A=0x%s\n' "$_attr"
+                printf 'warn(){ echo "APPS_WARN $*"; }\n'
+                _has() { grep -q "key='$1'" "$_dump" 2>/dev/null; }
+                _set() {
+                    if _has "$1"; then
+                        printf 'p attrset "$A" %s %s || warn "attrset %s"\n' "$1" "$(shq "$2")" "$1"
+                    fi
+                }
+                _set title "$_title"
+                _set classification "Video"
+                _set hidden "0"
+                _set _c.has_theme "0"
+                _set _c.has_ui "1"
+                _set _c.has_screensaver "0"
+                _set has_ui "1"
+                _set major_version "$_maj"
+                _set minor_version "$_min"
+                _set build_version "$_bld"
+                _set theme ""
+                _set theme_resolutions ""
+                _set theme_thumb_fhd ""
+                _set theme_thumb_hd ""
+                _set ui_resolutions "$_ui"
+                _set description "$_desc"
+                _set usingBytecodeURL "0"
+                _set bytecodeURL ""
+                _set bytecodeVersion "0"
+                if [ -z "$_ndk" ] && _has "SDKLauncherSupported"; then
+                    printf 'p attrset "$A" SDKLauncherSupported 1 || warn "SDKLauncherSupported"\n'
+                fi
+                if [ "$_rt" != "$_src" ]; then
+                    printf 'echo APPS_FAIL attrsetid_1534_nao_suportado; exit 1\n'
+                fi
+                if [ -n "$_ndk" ]; then
+                    printf 'p setndk "$A" %s || { echo "APPS_FAIL setndk"; exit 1; }\n' "$(shq "$_ndk")"
+                fi
+                printf 'echo APPS_PATCH_DONE\n'
+            } > "$_out"
+            chmod 755 "$_out" 2>/dev/null || true
+            return 0
+        fi
         : > "$_out"
         {
             printf '#!/bin/sh\n'
@@ -1183,17 +1233,56 @@ EOF
         copy_tool procwrite >/dev/null 2>&1 || true
         copy_tool ptraceput >/dev/null 2>&1 || true
         if [ ! -x "$PROCWRITE" ] || [ ! -x "$PTRACEPUT" ]; then
-            log "aviso: procwrite/ptraceput ausentes; patch GOT RAM-only indisponivel"
+            log "aviso: procwrite/ptraceput ausentes; bypass whitelist RAM-only indisponivel"
             return 0
         fi
         mkdir -p "$SESS" 2>/dev/null
+        if is_1534; then
+            if [ -f "$GOT_LOOP" ] && grep -q 'VTB1534' "$GOT_LOOP" 2>/dev/null && [ -f "$SESS/got.pid" ]; then
+                _gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
+                if [ -n "$_gp" ] && kill -0 "$_gp" 2>/dev/null; then
+                    : > "$GOT_NEED" 2>/dev/null || true
+                    return 0
+                fi
+            fi
+            cat > "$GOT_LOOP" <<'GOTEOF'
+#!/bin/sh
+# VTB1534: hasPerm("ndk") -> true em libUILib (slot 2 da vtable 0x42006fc8).
+NEED=/tmp/miragem/apps/got_need
+GADGET=0x4117a235
+SLOT=0x42006fd0
+while [ -f "$NEED" ]; do
+  for p in /proc/[0-9]*; do
+    [ -d "$p" ] || continue
+    comm=$(cat "$p/comm" 2>/dev/null)
+    [ "$comm" = "Application" ] || [ "$comm" = "SdkLauncher" ] || continue
+    pid=${p#/proc/}
+    grep -q libUILib "$p/maps" 2>/dev/null || continue
+    cur=$(/tmp/procwrite "$pid" r $SLOT 4 2>/dev/null | tr -d ' \r\n')
+    [ "$cur" = "35a21741" ] && continue
+    /tmp/ptraceput "$pid" $SLOT $GADGET >/dev/null 2>&1
+  done
+  sleep 1
+done
+GOTEOF
+            chmod 755 "$GOT_LOOP" 2>/dev/null || true
+            : > "$GOT_NEED" 2>/dev/null || true
+            if [ -f "$SESS/got.pid" ]; then
+                _gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
+                [ -n "$_gp" ] && kill "$_gp" 2>/dev/null || true
+            fi
+            nohup sh "$GOT_LOOP" >"$SESS/got_patch.log" 2>&1 </dev/null &
+            printf '%s\n' "$!" > "$SESS/got.pid" 2>/dev/null || true
+            log "bypass whitelist 15.3.4 (vtable hasPerm) iniciado"
+            return 0
+        fi
         cat > "$GOT_LOOP" <<'GOTEOF'
 #!/bin/sh
 NEED=/tmp/miragem/apps/got_need
 while [ -f "$NEED" ]; do
   for p in /proc/[0-9]*; do
     [ -d "$p" ] || continue
-    [ "$(cat "$p/comm" 2>/dev/null)" = "SdkLauncher" ] || continue
+    [ "$(cat $p/comm 2>/dev/null)" = "SdkLauncher" ] || continue
     pid=${p#/proc/}
     [ -f "/tmp/got_orig_w_$pid" ] || /tmp/procwrite "$pid" r 0x1f3820 4 > "/tmp/got_orig_w_$pid" 2>/dev/null
     [ -f "/tmp/got_orig_v_$pid" ] || /tmp/procwrite "$pid" r 0x1f3bac 4 > "/tmp/got_orig_v_$pid" 2>/dev/null
@@ -1206,11 +1295,10 @@ GOTEOF
         chmod 755 "$GOT_LOOP" 2>/dev/null || true
         : > "$GOT_NEED" 2>/dev/null || true
         _running=""
-        for _p in /proc/[0-9]*; do
-            [ -d "$_p" ] || continue
-            _cmd="$(cat "$_p/cmdline" 2>/dev/null | tr '\0' ' ')"
-            case "$_cmd" in *"$GOT_LOOP"*) _running="1"; break;; esac
-        done
+        if [ -f "$SESS/got.pid" ]; then
+            _gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
+            [ -n "$_gp" ] && kill -0 "$_gp" 2>/dev/null && _running="1"
+        fi
         if [ -z "$_running" ]; then
             nohup sh "$GOT_LOOP" >"$SESS/got_patch.log" 2>&1 </dev/null &
             printf '%s\n' "$!" > "$SESS/got.pid" 2>/dev/null || true
@@ -1227,28 +1315,40 @@ GOTEOF
         done
         [ "$_other" = "1" ] && return 0
         rm -f "$GOT_NEED" 2>/dev/null || true
-        for _p in /proc/[0-9]*; do
-            [ -d "$_p" ] || continue
-            _cmd="$(cat "$_p/cmdline" 2>/dev/null | tr '\0' ' ')"
-            case "$_cmd" in *"$GOT_LOOP"*) kill "${_p#/proc/}" 2>/dev/null || true;; esac
-        done
+        if [ -f "$SESS/got.pid" ]; then
+            _gp="$(cat "$SESS/got.pid" 2>/dev/null || true)"
+            [ -n "$_gp" ] && kill "$_gp" 2>/dev/null || true
+            rm -f "$SESS/got.pid" 2>/dev/null || true
+        fi
         sleep 1
         if [ -x "$PTRACEPUT" ]; then
-            for _p in /proc/[0-9]*; do
-                [ -d "$_p" ] || continue
-                [ "$(cat "$_p/comm" 2>/dev/null)" = "SdkLauncher" ] || continue
-                _pid="${_p#/proc/}"
-                [ -f "/tmp/got_orig_w_$_pid" ] || [ -f "/tmp/got_orig_v_$_pid" ] || continue
-                _ow="0x00041698"; _ov="0x00041698"
-                _raw="$(cat "/tmp/got_orig_w_$_pid" 2>/dev/null | tr -d ' \r\n')"
-                case "$_raw" in ????????) _ow="$(tv_revword "$_raw")";; esac
-                _raw="$(cat "/tmp/got_orig_v_$_pid" 2>/dev/null | tr -d ' \r\n')"
-                case "$_raw" in ????????) _ov="$(tv_revword "$_raw")";; esac
-                case "$_ow" in 0x????????) ;; *) _ow="0x00041698";; esac
-                case "$_ov" in 0x????????) ;; *) _ov="0x00041698";; esac
-                "$PTRACEPUT" "$_pid" 0x1f3820 "$_ow" >/dev/null 2>&1 || true
-                "$PTRACEPUT" "$_pid" 0x1f3bac "$_ov" >/dev/null 2>&1 || true
-            done
+            if is_1534; then
+                for _p in /proc/[0-9]*; do
+                    [ -d "$_p" ] || continue
+                    _c="$(cat "$_p/comm" 2>/dev/null)"
+                    { [ "$_c" = "Application" ] || [ "$_c" = "SdkLauncher" ]; } || continue
+                    _pid="${_p#/proc/}"
+                    grep -q libUILib "$_p/maps" 2>/dev/null || continue
+                    _cur="$(/tmp/procwrite "$_pid" r 0x42006fd0 4 2>/dev/null | tr -d ' \r\n')"
+                    [ "$_cur" = "35a21741" ] && "$PTRACEPUT" "$_pid" 0x42006fd0 0x41bfd555 >/dev/null 2>&1 || true
+                done
+            else
+                for _p in /proc/[0-9]*; do
+                    [ -d "$_p" ] || continue
+                    [ "$(cat "$_p/comm" 2>/dev/null)" = "SdkLauncher" ] || continue
+                    _pid="${_p#/proc/}"
+                    [ -f "/tmp/got_orig_w_$_pid" ] || [ -f "/tmp/got_orig_v_$_pid" ] || continue
+                    _ow="0x00041698"; _ov="0x00041698"
+                    _raw="$(cat "/tmp/got_orig_w_$_pid" 2>/dev/null | tr -d ' \r\n')"
+                    case "$_raw" in ????????) _ow="$(tv_revword "$_raw")";; esac
+                    _raw="$(cat "/tmp/got_orig_v_$_pid" 2>/dev/null | tr -d ' \r\n')"
+                    case "$_raw" in ????????) _ov="$(tv_revword "$_raw")";; esac
+                    case "$_ow" in 0x????????) ;; *) _ow="0x00041698";; esac
+                    case "$_ov" in 0x????????) ;; *) _ov="0x00041698";; esac
+                    "$PTRACEPUT" "$_pid" 0x1f3820 "$_ow" >/dev/null 2>&1 || true
+                    "$PTRACEPUT" "$_pid" 0x1f3bac "$_ov" >/dev/null 2>&1 || true
+                done
+            fi
         fi
         rm -f /tmp/got_orig_w_* /tmp/got_orig_v_* 2>/dev/null || true
         rm -f "$SESS/got.pid" 2>/dev/null || true
@@ -1522,6 +1622,12 @@ EOF
         _meta="$1"; _bk="$2"; _pid="$3"; _attr="$4"; _dump="$5"
         _envf="$_bk/ndk.env"
         : > "$_envf" 2>/dev/null || true
+        if is_1534; then
+            printf 'layout=1534\n' >> "$_envf" 2>/dev/null || true
+            got_patch_start
+            log "ndk: bypass whitelist 15.3.4 (vtable hasPerm -> 0x4117a235)"
+            return 0
+        fi
         # auth token local: fake vtable no buffer antigo de bytecodeURL (leak), slot hasPerm -> true
         _bl="$(grep "key='bytecodeURL'" "$_dump" 2>/dev/null | head -1)"
         _trip="$(printf '%s\n' "$_bl" | sed -n 's/.* vptr=\([0-9a-fA-F]*\) vlen=\([0-9]*\).*/\1 \2/p')"
@@ -2332,11 +2438,14 @@ def sync_tv_assets():
         (os.path.join(os.environ.get("MIRAGEM_NATIVE_POC", "/home/teogabriel/roku-2/roku/analysis/native-poc"), "tools"), ["procwrite", "ptraceput", "patch_got_ndk.sh"]),
     ]
     repo_pluglist = os.path.join(HERE, "pluglist.arm")
+    repo_patchtool = os.path.join(HERE, "patchtool.arm")
     for d, names in candidates:
         for n in names:
             lp = os.path.join(d, n)
             if n == "pluglist" and os.path.isfile(repo_pluglist):
                 lp = repo_pluglist
+            if n == "patchtool" and os.path.isfile(repo_patchtool):
+                lp = repo_patchtool
             if not os.path.isfile(lp):
                 continue
             mode = "755"

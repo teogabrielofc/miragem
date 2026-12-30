@@ -2,16 +2,17 @@
 """test_apps1534.py - testes estaticos/fixtures para pluglist/apps.sh 15.3.4.
 
 Cobre sem TV:
-  - parser de all.attr (JSON concatenado, NUL/newline, length-prefix binario,
-    array/pretty, lixo binario, escapes, duplicados);
-  - descoberta dinamica do pluglist em processo fixture (vetor valido, attr
-    direto sem vetor, vetor antigo invalido com count gigante -> aborta);
+  - parser FlexBuffers de all.attr (--attrs-list/get/field/split/diag) e erro
+    claro em arquivo invalido;
+  - descoberta dinamica do pluglist em processo fixture no layout 15.3.4
+    (PluginAttributes com ID SSO em +0x18 e attr+0x38 -> P -> D);
   - integracao apps.sh list-slots com layout antigo (*.attr) e novo (all.attr);
   - sintaxe dos scripts, sincronia das copias em apps/miragem-roku/bin e
-    presenca do binario ARM tools/pluglist.arm.
+    presenca dos binarios ARM tools/pluglist.arm e tools/patchtool.arm.
 
 Os temporarios ficam sob o repo (nao usa /tmp) e sao removidos no fim.
 """
+import base64
 import json
 import os
 import shutil
@@ -25,9 +26,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
 SOURCE = TOOLS / "pluglist.c"
+PATCH_SOURCE = TOOLS / "patchtool.c"
 ARM_BIN = TOOLS / "pluglist.arm"
+ARM_PATCH = TOOLS / "patchtool.arm"
 APPS = TOOLS / "apps.sh"
-FIXTURE_C = r'''
+
+# all.attr FlexBuffers sintetico (dois plugins: 696778 e dev, sem segredos).
+FIXTURE_B64 = "Njk2Nzc4ABIvdG1wL3BsdWdpbi82OTY3NzgABDEyMzQAKDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAAA2RldgASL3RtcC9wbHVnaW4vNjk2Nzc4AAEwAAE0ABkvbnZyYW0vcGx1Z2lucy82OTY3NzguemlwAAExAHRpdGxlAAxUaGVtZSBIaWRkZW4AaGlkZGVuAAExAF9jLmhhc191aQABMABfYy5oYXNfdGhlbWUAATEAX2MuaGFzX3NjcmVlbnNhdmVyAAEwAGNsYXNzaWZpY2F0aW9uAAVWaWRlbwBjaGFubmVsVmVyc2lvblR5cGUAA1NESwBtYWpvcl92ZXJzaW9uAAExAG1pbm9yX3ZlcnNpb24AATIAYnVpbGRfdmVyc2lvbgABMwBuZGtfYXBwX3BhdGgAAAByb21fb25seQABMABic19saWJzX3Byb3ZpZGVkAAAAc2dfY29tcG9uZW50X2xpYnNfcHJvdmlkZWQAAAB1aV9yZXNvbHV0aW9ucwAGZmhkLGhkAGRlc2NyaXB0aW9uACBTRUNSRVRfU0hPVUxEX05PVF9BUFBFQVJfSU5fRElBRwAQAAkBGwEqAX0AqwDnAP8APgBAAdcAyACoAJsAfgBgAWUAIAACABAAGwEzAUUBkQDCAPkAFQFXAF4B7gDfAMAAtwCIAH8BewAUFBQUFBQUFBQUFBQUFBQUCQAIAgQC3AHZAccBxgHFAawBQgAUFBQUFBQUFCUAAgA6AiAAFClkZXYADy90bXAvcGx1Z2luL0RFVgAEMTIzNAAoMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMAADZGV2AA8vdG1wL3BsdWdpbi9ERVYAATAAATQAFi9udnJhbS9wbHVnaW5zL2Rldi56aXAAATEAdGl0bGUAEUNhbmFpcyAoTGF1bmNoZXIpAGhpZGRlbgABMABfYy5oYXNfdWkAATEAX2MuaGFzX3RoZW1lAAEwAF9jLmhhc19zY3JlZW5zYXZlcgABMAAFVmlkZW8AY2hhbm5lbFZlcnNpb25UeXBlAANTREsAbWFqb3JfdmVyc2lvbgABMQBtaW5vcl92ZXJzaW9uAAEyAGJ1aWxkX3ZlcnNpb24AATMACC9iaW4vZm9vAHJvbV9vbmx5AAEwAGJzX2xpYnNfcHJvdmlkZWQAAAAAAAZmaGQsaGQAZGVzY3JpcHRpb24AIFNFQ1JFVF9TSE9VTERfTk9UX0FQUEVBUl9JTl9ESUFHAAAQAMwA3gDtAFQAfQC5AAMDPwADAakAmgCsAnIAggIoAWkCIAACABAA3gD2AAgBaACUAMsA5wBYACEBwACxAJ8AjgB6AEcBfAAUFBQUFBQUFBQUFBQUFBQUCQDKAcYBngGbAYwBiwGKAXQBQgAUFBQUFBQUFCUAAgD5ASAAFCkCAE4ECAIEAAIAAgAWAhQAKSkGJQE="
+
+FIXTURE_C = r"""
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdint.h>
@@ -37,16 +44,11 @@ FIXTURE_C = r'''
 #include <stdlib.h>
 
 static void w32(void *p, uint32_t v){ memcpy(p,&v,4); }
-static void putstr(unsigned char *base, uint32_t obj, const char *s){
+static void put_sso(unsigned char *obj, const char *s){
     size_t n=strlen(s);
-    w32(base+obj, (uint32_t)(uintptr_t)(base+obj+8));
-    w32(base+obj+4, (uint32_t)n);
-    memcpy(base+obj+8, s, n);
-}
-static void mknod(unsigned char *base, uint32_t addr, const char *key){
-    w32(base+addr+8,0); w32(base+addr+0xc,0);
-    putstr(base, addr+0x10, key);
-    putstr(base, addr+0x28, "v");
+    w32(obj,(uint32_t)(uintptr_t)(obj+8));
+    w32(obj+4,(uint32_t)n);
+    memcpy(obj+8,s,n);
 }
 int main(int argc,char**argv){
     int mode = argc>1 ? atoi(argv[1]) : 0;
@@ -60,34 +62,26 @@ int main(int argc,char**argv){
     w32(fix+0x1b1c8,0x1000); w32(fix+0x1b1cc,0xffffff00u); w32(fix+0x1b1d0,0xffffffffu);
     if(mode==0 || mode==1){
         const char *ids[2]={"696778","dev"};
-        uint32_t attr[2]={0x4000,0x5000};
         for(int i=0;i<2;i++){
-            unsigned char *a=base+attr[i];
-            uint32_t root=0x6000+i*0x300;
-            w32(a+0x10,0x20000000u+root);
-            mknod(base, root, "title");
-            mknod(base, root+0x100, "description");
-            w32(base+root+8, 0x20000000u+root+0x100);
-            mknod(base, root+0x200, "classification");
-            w32(base+root+0xc, 0x20000000u+root+0x200);
-            putstr(base, attr[i]+0x164, ids[i]);
-            uint32_t pl=0x7000+i*0x200;
-            w32(base+pl+0xfc, 0x20000000u+attr[i]);
-            for(int k=0;k<8;k++) w32(base+pl+8+k*4, 0x11110000u+i*0x100+k);
-            w32(base+0x8000+i*8, 0x20000000u+pl);
-            w32(base+0x8000+i*8+4, 0xdead0000u+i);
-        }
-        if(mode==0){
-            w32(base+0x9004, 0x20008000u);
-            w32(base+0x9008, 0x20008010u);
-            w32(base+0x900c, 0x20008010u);
+            unsigned char *attr = base + 0x4000 + i*0x1000;
+            unsigned char *P = base + 0x8000 + i*0x400;
+            unsigned char *D = base + 0x9000 + i*0x800;
+            memset(attr,0,0x40); memset(P,0,0x20); memset(D,0,0xa0);
+            put_sso(attr, "ABAAAA");
+            put_sso(attr+0x18, ids[i]);
+            w32(attr+0x38, (uint32_t)(uintptr_t)P);
+            w32(P, (uint32_t)(uintptr_t)D);
+            D[0x0c]=0;
+            put_sso(D+0x2c, "1234");
+            put_sso(D+0x80, "/tmp/plg");
+            D[0x9c]=0; D[0x9d]=0;
         }
     }
     printf("PID=%d\n", getpid()); fflush(stdout);
     pause();
     return 0;
 }
-'''
+"""
 
 fails = 0
 checks = 0
@@ -103,6 +97,9 @@ def check(name, cond, extra=""):
 
 def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=kw.pop("timeout", 20), **kw)
+
+def fixture_bytes():
+    return base64.b64decode(FIXTURE_B64)
 
 def attr_obj(pid, title, **extra):
     d = {
@@ -132,81 +129,65 @@ def attr_obj(pid, title, **extra):
     d.update(extra)
     return d
 
-def make_all_attr_variants(td, objs):
-    js = [json.dumps(o, separators=(",", ":")).encode() for o in objs]
-    out = {}
-    out["concat"] = js[0] + js[1]
-    out["newline"] = js[0] + b"\n" + js[1] + b"\n"
-    out["nul"] = js[0] + b"\x00" + js[1] + b"\x00"
-    out["lenpref_le"] = b"".join(struct.pack("<I", len(x)) + x for x in js)
-    out["lenpref_be"] = b"".join(struct.pack(">I", len(x)) + x for x in js)
-    out["array"] = b"[" + js[0] + b"," + js[1] + b"]"
-    out["pretty"] = json.dumps(objs, indent=2).encode()
-    out["garbage"] = b"\x00\xff\x01{\x7b\x22" + js[0] + b"zz\x00\xfe" + js[1] + b"\x7d\x00"
-    paths = {}
-    for k, data in out.items():
-        p = td / (k + ".attr")
-        p.write_bytes(data)
-        paths[k] = p
-    return paths
-
 def test_parser(binpath, td):
-    print("== all.attr parser ==")
-    a = attr_obj("696778", 'Alpha "Q"', **{"m.description": "line\\nnext {brace}"})
-    b = attr_obj("dev", "Beta")
-    variants = make_all_attr_variants(td, [a, b])
-    for name, path in variants.items():
-        r = run([str(binpath), "--attrs-list", str(path)])
-        check("list/" + name, r.returncode == 0 and r.stdout.split() == ["696778", "dev"], r.stdout + r.stderr)
-        outd = td / ("split_" + name)
-        r = run([str(binpath), "--attrs-split", str(path), str(outd)])
-        files = sorted(p.name for p in outd.glob("*.attr"))
-        check("split/" + name, r.returncode == 0 and files == ["696778.attr", "dev.attr"], (r.returncode, files, r.stderr))
-        if files:
-            lines = (outd / "696778.attr").read_text().splitlines()
-            check("split-normalized/" + name, len(lines) == 1 and json.loads(lines[0])["_id"] == "696778")
-    p = variants["concat"]
+    print("== all.attr parser FlexBuffers ==")
+    p = td / "fixture.attr"
+    p.write_bytes(fixture_bytes())
+    r = run([str(binpath), "--attrs-list", str(p)])
+    check("list", r.returncode == 0 and r.stdout.split() == ["696778", "dev"], r.stdout + r.stderr)
+    r = run([str(binpath), "--attrs-get", str(p), "696778"])
+    got = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("get record", got.get("_id") == "696778" and got.get("m.title") == "Theme Hidden"
+          and got.get("_pkg_path") == "/nvram/plugins/696778.zip"
+          and got.get("m._c.has_theme") == "1" and got.get("m.hidden") == "1", got)
     r = run([str(binpath), "--attrs-field", str(p), "696778", "m.title"])
-    check("field decode quote", r.returncode == 0 and r.stdout.strip() == 'Alpha "Q"', repr(r.stdout))
-    r = run([str(binpath), "--attrs-get", str(p), "dev"])
-    got = json.loads(r.stdout)
-    check("get record", r.returncode == 0 and got["_id"] == "dev" and got["_pkg_path"].endswith("dev.zip"), got)
+    check("field title", r.returncode == 0 and r.stdout.strip() == "Theme Hidden", r.stdout + r.stderr)
+    r = run([str(binpath), "--attrs-field", str(p), "dev", "m.title"])
+    check("field dev title", r.returncode == 0 and r.stdout.strip() == "Canais (Launcher)", r.stdout + r.stderr)
     r = run([str(binpath), "--attrs-diag", str(p)])
-    check("diag ids/offsets", r.returncode == 0 and "records=2" in r.stdout and "id=696778" in r.stdout and "id=dev" in r.stdout, r.stdout)
+    check("diag ids/offsets", r.returncode == 0 and "records=2" in r.stdout and "id=696778" in r.stdout
+          and "id=dev" in r.stdout and "flexbuffers" in r.stdout, r.stdout + r.stderr)
     check("diag no values leak", "SECRET_SHOULD_NOT_APPEAR_IN_DIAG" not in r.stdout, r.stdout)
-
-    # duplicado: ultimo vence no split
-    d1 = json.dumps(attr_obj("dup", "First"), separators=(",", ":")).encode()
-    d2 = json.dumps(attr_obj("dup", "Second"), separators=(",", ":")).encode()
-    dupf = td / "dup.attr"; dupf.write_bytes(d1 + b"\x00" + d2)
-    dupd = td / "dup_split"
-    r = run([str(binpath), "--attrs-split", str(dupf), str(dupd)])
-    obj = json.loads((dupd / "dup.attr").read_text())
-    check("duplicado ultimo vence", r.returncode == 0 and obj["m.title"] == "Second", obj.get("m.title"))
-
-    # sem _id -> erro claro, sem hang
-    bad = td / "bad.attr"; bad.write_bytes(b'{"m.title":"no id"}\x00{not json')
-    t = time.time(); r = run([str(binpath), "--attrs-split", str(bad), str(td / "bad_split")], timeout=5)
-    check("sem _id falha rapido", r.returncode != 0 and time.time() - t < 2, (r.returncode, r.stderr))
+    outd = td / "split_out"
+    r = run([str(binpath), "--attrs-split", str(p), str(outd)])
+    files = sorted(x.name for x in outd.glob("*.attr"))
+    check("split files", r.returncode == 0 and files == ["696778.attr", "dev.attr"], (r.returncode, files, r.stderr))
+    if files:
+        lines = (outd / "696778.attr").read_text().splitlines()
+        obj = json.loads(lines[0]) if len(lines) == 1 else {}
+        check("split json normalizado", len(lines) == 1 and obj.get("_id") == "696778"
+              and obj.get("m.description") == "SECRET_SHOULD_NOT_APPEAR_IN_DIAG", lines[:1])
+    bad = td / "bad.attr"
+    bad.write_bytes(b"not a flexbuffers file")
+    t = time.time(); r = run([str(binpath), "--attrs-split", str(bad), str(td / "bad_out")], timeout=5)
+    check("arquivo invalido falha claro", r.returncode != 0 and "FlexBuffers" in r.stderr and time.time() - t < 2,
+          (r.returncode, r.stderr))
 
 def test_process_discovery(binpath, fixture, td):
-    print("== pluglist descoberta dinamica (fixture) ==")
-    for mode, label, want in [(0, "vetor+attrs", True), (1, "attrs diretos (sem vetor)", True), (2, "so lixo no endereco antigo", False)]:
+    print("== pluglist descoberta dinamica 15.3.4 (fixture) ==")
+    for mode, label, want in [(0, "attrs 15.3.4", True), (1, "attrs 15.3.4 (modo 1)", True),
+                              (2, "so lixo no endereco antigo", False)]:
         p = subprocess.Popen([str(fixture), str(mode)], stdout=subprocess.PIPE, text=True)
         try:
             line = p.stdout.readline().strip()
             pid = int(line.split("=", 1)[1])
-            t = time.time(); r = run([str(binpath), str(pid)], timeout=8); dt = time.time() - t
+            t = time.time(); r = run([str(binpath), str(pid)], timeout=15); dt = time.time() - t
             if want:
-                check("descoberta/" + label, r.returncode == 0 and "id='696778'" in r.stdout and "id='dev'" in r.stdout and dt < 3, (r.returncode, r.stdout, r.stderr, dt))
-                r2 = run([str(binpath), str(pid), "0x41d1b1c8"], timeout=8)
-                check("explicito invalido+cai dinamico/" + label, r2.returncode == 0 and "id='dev'" in r2.stdout, r2.stdout + r2.stderr)
-                r3 = run([str(binpath), "--diag", str(pid)], timeout=8)
-                check("diag/" + label, r3.returncode == 0 and "regions=" in r3.stderr and "SECRET" not in (r3.stdout + r3.stderr), r3.stderr)
+                check("descoberta/" + label, r.returncode == 0 and "id='696778'" in r.stdout
+                      and "id='dev'" in r.stdout and "mode=direct" in r.stdout and dt < 4,
+                      (r.returncode, r.stdout, r.stderr, dt))
+                r2 = run([str(binpath), str(pid), "0x41d1b1c8"], timeout=15)
+                check("explicito invalido+cai dinamico/" + label, r2.returncode == 0 and "id='dev'" in r2.stdout,
+                      r2.stdout + r2.stderr)
+                r3 = run([str(binpath), "--diag", str(pid)], timeout=15)
+                check("diag/" + label, r3.returncode == 0 and "regions=" in r3.stderr
+                      and "SECRET" not in (r3.stdout + r3.stderr), r3.stderr)
             else:
-                check("aborta sem loop/" + label, r.returncode != 0 and dt < 3, (r.returncode, r.stdout, r.stderr, dt))
-                r2 = run([str(binpath), str(pid), "0x41d1b1c8"], timeout=8)
-                check("explicito invalido aborta/" + label, r2.returncode != 0 and r2.stdout == "", r2.stdout + r2.stderr)
+                check("aborta sem loop/" + label, r.returncode != 0 and dt < 5,
+                      (r.returncode, r.stdout, r.stderr, dt))
+                r2 = run([str(binpath), str(pid), "0x41d1b1c8"], timeout=15)
+                check("explicito invalido aborta/" + label, r2.returncode != 0 and r2.stdout == "",
+                      r2.stdout + r2.stderr)
         finally:
             p.kill(); p.wait()
 
@@ -218,9 +199,7 @@ def test_apps_integration(binpath, td):
     (legacy / "696778.attr").write_text(json.dumps(a, separators=(",", ":")))
     (legacy / "dev.attr").write_text(json.dumps(b, separators=(",", ":")))
     new = td / "ipc_new"; new.mkdir()
-    ja = json.dumps(a, separators=(",", ":")).encode()
-    jb = json.dumps(b, separators=(",", ":")).encode()
-    (new / "all.attr").write_bytes(struct.pack("<I", len(ja)) + ja + struct.pack("<I", len(jb)) + jb)
+    (new / "all.attr").write_bytes(fixture_bytes())
 
     results = {}
     for label, ipcdir in [("legacy", legacy), ("new", new)]:
@@ -241,23 +220,27 @@ def test_apps_integration(binpath, td):
             js = json.loads(r.stdout) if r.stdout.strip().startswith("{") else None
         except Exception:
             js = None
-        check("list-slots/" + label + " rc0/json", r.returncode == 0 and js and js.get("ok") is True, (r.returncode, r.stdout[:300], r.stderr))
+        check("list-slots/" + label + " rc0/json", r.returncode == 0 and js and js.get("ok") is True,
+              (r.returncode, r.stdout[:300], r.stderr))
         if js:
             results[label] = js
             ids = [s["id"] for s in js["slots"]]
             check("list-slots/" + label + " ids", "696778" in ids and "dev" in ids, ids)
             m = {s["id"]: s for s in js["slots"]}
-            check("list-slots/" + label + " campos", m["696778"]["kind"] == "theme" and m["696778"]["safe"] is True and m["dev"]["ndk"] is True and m["dev"]["name"] == "Canais (Launcher)", m)
+            check("list-slots/" + label + " campos", m["696778"]["kind"] == "theme" and m["696778"]["safe"] is True
+                  and m["dev"]["ndk"] is True and m["dev"]["name"] == "Canais (Launcher)", m)
         if label == "new":
             cache = base / "sess" / "attrs"
-            check("cache all.attr criado", (cache / "696778.attr").exists() and (cache / "dev.attr").exists() and (cache / ".source").exists(), list(cache.glob("*")) if cache.exists() else [])
+            check("cache all.attr criado", (cache / "696778.attr").exists() and (cache / "dev.attr").exists()
+                  and (cache / ".source").exists(), list(cache.glob("*")) if cache.exists() else [])
             log = (base / "log" / "apps.log").read_text() if (base / "log" / "apps.log").exists() else ""
             check("log sincronizou all.attr", "all.attr sincronizado" in log, log[:300])
     if "legacy" in results and "new" in results:
-        # comparar campos relevantes (ignora used_by/order)
         def proj(js):
-            return {s["id"]: (s.get("name"), s.get("kind"), s.get("safe"), s.get("ndk"), s.get("protected")) for s in js["slots"]}
-        check("layout antigo == all.attr", proj(results["legacy"]) == proj(results["new"]), (proj(results["legacy"]), proj(results["new"])))
+            return {s["id"]: (s.get("name"), s.get("kind"), s.get("safe"), s.get("ndk"), s.get("protected"))
+                    for s in js["slots"]}
+        check("layout antigo == all.attr", proj(results["legacy"]) == proj(results["new"]),
+              (proj(results["legacy"]), proj(results["new"])))
 
 def extract_funcs(apps_text, names):
     lines = apps_text.splitlines()
@@ -277,8 +260,7 @@ def extract_funcs(apps_text, names):
                 break
         if end is None:
             raise SystemExit("fim de funcao ausente: " + name)
-        out.extend(lines[start:end + 1])
-        out.append("")
+        out.extend(lines[start:end + 1]); out.append("")
     return "\n".join(out)
 
 def test_patch_cache(binpath, td):
@@ -290,14 +272,12 @@ def test_patch_cache(binpath, td):
     try:
         body = extract_funcs(apps_text, names)
     except SystemExit as e:
-        check("extrai funcoes apps.sh", False, e)
-        return
+        check("extrai funcoes apps.sh", False, e); return
     ipc = td / "patch_ipc"; ipc.mkdir()
-    obj = attr_obj("696778", "Old Theme")
-    (ipc / "all.attr").write_bytes(json.dumps(obj, separators=(",", ":")).encode())
+    (ipc / "all.attr").write_bytes(fixture_bytes())
     base = td / "patch_run"; (base / "sess").mkdir(parents=True)
-    orig_dump = "0 key='title' val='Old Theme' vstr=0 vptr=0 vlen=9\n" \
-                "0 key='description' val='Old' vstr=0 vptr=0 vlen=3\n"
+    orig_dump = "0 key='title' val='Theme Hidden' vstr=0 vptr=0 vlen=12\n" \
+                "0 key='description' val='SECRET' vstr=0 vptr=0 vlen=6\n"
     (base / "orig.dump").write_text(orig_dump)
     script = base / "t.sh"
     script.write_text("#!/bin/sh\nset -u\n"
@@ -316,7 +296,8 @@ def test_patch_cache(binpath, td):
                       "printf 'AF=%%s\\n' \"$af\"\n" % (base, base, base, base, base))
     r = run(["sh", str(script)])
     vals = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
-    check("write_patched_attr_json em cache", r.returncode == 0 and vals.get("ID") == "696778" and vals.get("TITLE") == "NewTitle", (r.returncode, r.stdout, r.stderr))
+    check("write_patched_attr_json em cache", r.returncode == 0 and vals.get("ID") == "696778"
+          and vals.get("TITLE") == "NewTitle", (r.returncode, r.stdout, r.stderr))
     check("cache attr permanece no diretorio de sessao", vals.get("AF", "").startswith(str(base / "sess" / "attrs")), vals)
     check("attr_file_of continua encontrando apos patch", Path(vals.get("AF", "/nonexistent")).exists())
 
@@ -326,6 +307,7 @@ def test_static():
     check("apps.sh usa all.attr/pluglist attrs-split", "--attrs-split" in apps and "all.attr" in apps and "attr_sync_all" in apps)
     check("apps.sh sem loop antigo direto no install", "for _f in /tmp/ipc/plugins/*.attr" not in apps)
     check("apps.sh mantem attr_json/restore", "write_patched_attr_json" in apps and "original.attr.json" in apps)
+    check("apps.sh tem branch 1534 + setndk + vtable", "is_1534" in apps and "setndk" in apps and "1534" in apps)
     for f in ["tools/apps.sh", "tools/zipapp_apply.sh", "tools/dlna_apply.sh",
               "apps/miragem-roku/bin/apps.sh", "apps/miragem-roku/bin/zipapp_apply.sh",
               "apps/miragem-roku/bin/dlna_apply.sh"]:
@@ -341,16 +323,19 @@ def test_static():
                  ("tools/zipapp_apply.sh", "apps/miragem-roku/bin/zipapp_apply.sh"),
                  ("tools/dlna_apply.sh", "apps/miragem-roku/bin/dlna_apply.sh")]:
         check("copia sincronizada " + b, (ROOT / a).read_bytes() == (ROOT / b).read_bytes())
-    check("binario ARM presente", ARM_BIN.exists() and ARM_BIN.stat().st_size > 1000 and ARM_BIN.read_bytes()[:4] == b"\x7fELF")
+    for name, path in [("pluglist.arm", ARM_BIN), ("patchtool.arm", ARM_PATCH)]:
+        check("binario ARM presente " + name, path.exists() and path.stat().st_size > 1000 and path.read_bytes()[:4] == b"\x7fELF")
     src = SOURCE.read_text()
     check("pluglist tem validacao/timeout", "MAX_RESULTS" in src and "alarm(" in src and "timed_out" in src)
-    check("pluglist nao usa so endereco fixo", "scan_vectors" in src and "0x41d1b1c8" in src)
+    check("pluglist tem layout 1534", "scan_attrs1534" in src and "validate_attr1534" in src and "0x38" in src)
+    check("pluglist parseia FlexBuffers", "FlexBuffers" in src and "fb_root" in src and "fb_write_record" in src)
+    psrc = PATCH_SOURCE.read_text()
+    check("patchtool tem 1534 file+mem", "op_attrset_new" in psrc and "mem_set_1534" in psrc and "op_setndk_new" in psrc)
 
 def main():
     td = Path(tempfile.mkdtemp(prefix="miragem-apps1534-", dir=str(ROOT)))
     try:
-        env = dict(os.environ)
-        env["TMPDIR"] = str(td)
+        env = dict(os.environ); env["TMPDIR"] = str(td)
         hostbin = td / "pluglist-host"
         r = run(["cc", "-O2", "-o", str(hostbin), str(SOURCE)], env=env)
         check("compila host pluglist", r.returncode == 0, r.stderr)
@@ -368,14 +353,13 @@ def main():
         test_static()
         qemu = shutil.which("qemu-arm")
         if qemu and ARM_BIN.exists():
-            p = td / "arm.attr"
-            objs = [attr_obj("696778", "ArmTheme"), attr_obj("dev", "ArmDev")]
-            p.write_bytes(b"".join(struct.pack("<I", len(json.dumps(o, separators=(",", ":")).encode())) +
-                                   json.dumps(o, separators=(",", ":")).encode() for o in objs))
+            p = td / "arm.attr"; p.write_bytes(fixture_bytes())
             r = run([qemu, str(ARM_BIN), "--attrs-list", str(p)], timeout=15)
-            check("ARM binario parser via qemu-arm", r.returncode == 0 and r.stdout.split() == ["696778", "dev"], (r.returncode, r.stdout, r.stderr))
+            check("ARM binario parser via qemu-arm", r.returncode == 0 and r.stdout.split() == ["696778", "dev"],
+                  (r.returncode, r.stdout, r.stderr))
             r = run([qemu, str(ARM_BIN), "--attrs-field", str(p), "696778", "m.title"], timeout=15)
-            check("ARM binario --attrs-field via qemu-arm", r.returncode == 0 and r.stdout.strip() == "ArmTheme", (r.stdout, r.stderr))
+            check("ARM binario --attrs-field via qemu-arm", r.returncode == 0 and r.stdout.strip() == "Theme Hidden",
+                  (r.stdout, r.stderr))
     finally:
         shutil.rmtree(td, ignore_errors=True)
     print("\n%d checks, %d falhas" % (checks, fails))

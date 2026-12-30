@@ -1,124 +1,112 @@
-# Fix `apps.sh` / `pluglist` / `all.attr` (Roku OS 15.3.4)
+# Fix `apps.sh` / `pluglist` / `patchtool` — Roku OS 15.3.4
+
+Status: **validado ao vivo** na TV H536X (`192.168.18.76`), Roku OS **15.3.4.2402**
+(`DDG.34E02402A`), kernel 4.9.118, root+superroot de sessão (sem escrita
+persistente em flash/partição).
 
 ## Causa raiz
 
-1. O `pluglist` antigo (fora do repo, em `roku/analysis/plugin-poc`) lia sempre
-   o vetor de plugins no endereço absoluto da build 15.0.4.5537:
-   `0x41d1b188 + 0x40 = 0x41d1b1c8` (`std::vector<shared_ptr<Plugin>>`).
-   Ele calculava `count = (vec[1] - vec[0]) / 8` sem validar endereços,
-   alinhamento ou limite e iterava o resultado. Em 15.3.4.2402 o layout/
-   endereço do `Application`/`libUILib` mudou; os três words lidos no endereço
-   antigo viram lixo, `count` fica gigante e o loop de `pread` em
-   `/proc/<pid>/mem` nunca termina (o `apps.sh` fica preso em `live_plugins`).
-2. O `apps.sh` assumia `/tmp/ipc/plugins/*.attr` (um JSON por plugin) e
-   `/tmp/ipc/plugins/repository.data`. Em 15.3.4 só existe
-   `/tmp/ipc/plugins/all.attr`, um blob binário com os atributos concatenados;
-   `attr_file_of`, `cmd_list_slots_fixed`, `auto_slot`, o watcher NDK e os
-   scripts `zipapp`/`dlna`/`ndk apply` não achavam mais os plugins.
-3. `write_patched_attr_json` gravava o attr de volta no arquivo por plugin;
-   sem `*.attr`, não havia destino e o backup/restore de attr JSON ficava
-   inoperante. `repository.data` também não existe mais para resolver
-   `_install_path`.
-
-Não havia amostra local de `all.attr` nem binário `Application`/`libUILib`
-15.3.4 nos artefatos disponíveis (busca limitada em `/home/teogabriel/roku-2`
-e `/tmp/opencode`; só há material 15.0.4 e targets `.env/.json`). Por isso o
-parser e a descoberta foram feitos para não depender de offsets mágicos
-novos, e o formato de `all.attr` é tratado de forma tolerante (ver abaixo).
+1. Em 15.3.4 o `Application` não usa mais o vetor de `Plugin` no endereço fixo
+   15.0.4 (`0x41d1b188 + 0x40`) nem `/tmp/ipc/plugins/<id>.attr` (JSON por
+   plugin). Os atributos ficam em `/tmp/ipc/plugins/all.attr`, um **FlexBuffers
+   map** único (`id -> [install_dir, [channel_size, checksum, dev_id,
+   install_path, is_signed_dev, location, pkg_path, sync_scope, attrs_map]]`),
+   mapeado `rw-s` no `Application` e `r--p` no `SdkLauncher`.
+2. O `pluglist` antigo lia o vetor antigo sem validar; em 15.3.4 o lixo virava
+   `count` gigante e o loop de `pread` em `/proc/<pid>/mem` travava o
+   `apps.sh` (`live_plugins`). O parser novo inicialmente limitava a varredura
+   a 96 MB / 6 s; em boot limpo os 53 `PluginAttributes` ficam em regiões
+   anônimas além desse limite (a varredura completa lê ~366 MB em ~2,6 s).
+3. `PluginAttributes` 15.3.4 tem layout novo: `install_dir` SSO em `+0x00`,
+   ID SSO em `+0x18`, e `+0x38` é `shared_ptr` para o objeto `P` cujo primeiro
+   word `D` aponta para o struct nativo (`D+0x2c` channel_size, `D+0x30`...
+   `D+0x80` install_path, `D+0xa0` cabeçalho da árvore de atributos dinâmicos,
+   raiz em `D+0xa8`; nós têm filhos em `+0x08/+0x0c`, chave `std::string` em
+   `+0x10` e valor `std::string` em `+0x28`).
+4. O `patchtool` 15.0.4 (offsets `attr+0x10/0x164/0xac`) não se aplica. Além
+   disso, escrever só no arquivo `all.attr` não basta: ao sair do canal/Home o
+   `Application` regrava o `all.attr` a partir do seu mapa nativo em memória,
+   revertendo título/descrição/hidden/classification/theme (tile voltava a
+   “Folhas tropicais” e `hidden=1`).
+5. O bypass de whitelist NDK também mudou: `libUILib` 15.3.4 tem vtable em
+   `0x42006fc8`, slot 2 (`hasPerm`) em `0x42006fd0`; o gadget
+   `movs r0,#1; bx lr` fica em `0x4117a235` (Thumb). O patch é de sessão, em
+   memória, nos processos `Application` e `SdkLauncher`.
 
 ## O que mudou
 
-- **`tools/pluglist.c` + `tools/pluglist.arm` (novo no repo)**
-  - Descoberta dinâmica via `/proc/<pid>/maps` + `/proc/<pid>/mem`:
-    1. tenta endereço explícito (validado);
-    2. tenta o endereço fixo 15.0.4 (validado);
-    3. tenta `base(libUILib) + 0x1d1b1c8` (cobre ASLR/base diferente);
-    4. varre mappings `rw` por um `std::vector` cujos `Plugin+0xfc` apontem
-       para `PluginAttributes` válidos (árvore de chaves + `_id` em +0x164);
-    5. fallback: varre `PluginAttributes` diretamente (para o caso de o layout
-       de `Plugin` ter mudado e só os attrs continuarem no formato antigo).
-  - Validação de bounds em todas as leituras, limite de regiões/entradas/
-    nós da árvore, `alarm(6s)` e saída sem imprimir resultado parcial.
-  - Modo diagnóstico `--diag <pid>` (mostra regiões/candidatos/endereço
-    escolhido sem dump de valores).
-  - Parser de `all.attr` (`--attrs-list/get/field/split/diag`): extrai
-    objetos JSON balanceados com `_id` de um stream binário concatenado
-    (aceita JSON colado, newline/NUL, length-prefix LE/BE, array, pretty e
-    lixo binário entre registros), normaliza para uma linha por plugin e
-    grava `outdir/<id>.attr`. `--attrs-diag` mostra só tamanho/offsets/IDs
-    (não vaza valores dos atributos).
+- **`tools/pluglist.c` + `tools/pluglist.arm`**
+  - Parser completo de `all.attr` FlexBuffers (`--attrs-list/get/field/split/diag`),
+    com validação de bounds, tipos, strings e offsets; saída JSON normalizada
+    (uma linha por plugin, chaves originais do attr com prefixo `m.`).
+  - Descoberta dinâmica 15.3.4 (`scan_attrs1534` + `validate_attr1534`):
+    varre mappings `rw` do `Application`, valida `install_dir`/ID SSO e a
+    cadeia `attr+0x38 -> P -> D`; limite de 512 MB e timeout `alarm(12s)`
+    (o fallback antigo 15.0.4 continua).
+  - `--attrs-split` alimenta o cache de sessão `/tmp/miragem/apps/attrs/` e o
+    watcher de overlay exec.
+- **`tools/patchtool.c` + `tools/patchtool.arm`** (novo)
+  - Operações 15.3.4: `layout` (`1534`/`1504`), `attrdump`, `attrset`,
+    `setndk`.
+  - `attrset`/`setndk` gravam no arquivo `all.attr` (FlexBuffers in-place:
+    reusa string existente/SSO ou reescreve o alvo se não compartilhado) **e**
+    atualizam a árvore nativa em memória do `Application` via
+    `PTRACE_ATTACH`/`PTRACE_POKEDATA` (nós casados por chave; valor SSO para
+    `<=15` bytes ou reuso de heap com capacidade suficiente). Assim o
+    `GetValue`/`GetTitle` do Roku já enxerga o valor na hora (Home/ECP) e a
+    regravação no exit preserva as mudanças.
+  - `setndk`: injeta `ndk_app_path` renomeando `minor_version` na primeira
+    instalação (ordem do mapa mantida) ou atualiza a chave existente; mantém
+    operações legadas 15.0.4 (`attrsetid`, `rawstr`, `strref`, `repokey`, …).
 - **`tools/apps.sh` (e cópia em `apps/miragem-roku/bin/apps.sh`)**
-  - `attr_mode`/`attr_sync_all`/`attr_files_list`: em 15.3.4 sincroniza
-    `all.attr` para cache de sessão `/tmp/miragem/apps/attrs/<id>.attr` via
-    `pluglist --attrs-split` (chaveado por md5 do `all.attr`); em 15.0.4
-    continua usando `/tmp/ipc/plugins/*.attr` sem conversão.
-  - `attr_file_of`, `plugin_ids_sorted`, `auto_slot`, `cmd_list_slots_fixed`
-    passam a usar `attr_files_list`; `write_patched_attr_json`/remove usam o
-    mesmo caminho (cache no layout novo), mantendo `original.attr.json` e o
-    restore.
-  - `copy_tool` agora atualiza `/tmp/<helper>` se a cópia persistente mudou
-    (antes um `/tmp/pluglist` antigo ficava para sempre).
-  - Watcher NDK sincroniza `all.attr` em cache separado e procura
-    `_install_path` nele além dos `*.attr`.
-  - Sync PC prefere `tools/pluglist.arm` a `$MIRAGEM_PLUGIN_POC/pluglist`.
-- **`tools/zipapp_apply.sh`, `tools/dlna_apply.sh`, `tools/zipapp.sh`,
-  `apps/miragem-ndk/apply.sh`, `apps/doom-ndk/apply.sh`**
-  - `slot_dir` cai para `pluglist --attrs-field all.attr <id> _install_path`
-    quando `repository.data` não existe; loops antigos ignoram `all.attr`.
-- **`tools/install_manager.sh`, `tools/miragem_bootstrap.sh`,
-  `tools/start_servers.sh`**
-  - enviam `tools/pluglist.arm` como `pluglist` (fallback para o externo);
-  - cópias duplicadas em `apps/miragem-roku/bin/` sincronizadas.
-- **Testes** `tools/test_apps1534.py` (também no workflow `check.yml`):
-  parser em 7 enquadramentos, record extraction/diag, fixture de processo
-  (vetor válido, attr direto, endereço antigo com lixo = sem loop), integração
-  `apps.sh list-slots` antigo vs novo, `write_patched_attr_json` no cache,
-  `sh -n`/`bash -n`, cópias sincronizadas e `pluglist.arm` via `qemu-arm`.
+  - `is_1534()` por `/tmp/miragem/target.env` ou `/etc/build-info`.
+  - `write_patch_script` com branch 1534 usando `patchtool attrset` (título,
+    descrição, hidden, classification, `_c.has_theme/ui`, versões, theme vazio,
+    `usingBytecodeURL`, etc.) + `setndk`; sem `rawstr`/offsets antigos.
+  - `ndk_allow_patch`/`got_patch_start`/`got_patch_stop`: watcher que aplica o
+    gadget `hasPerm` em `Application`/`SdkLauncher` (patch e restore).
+  - Watcher NDK extrai o zip para `/tmp/miragem/ndk_exec/<id>` (755), monta
+    bind sobre `pkg:` e mantém modo 775; sync de `all.attr` via
+    `pluglist --attrs-split`.
+  - Loops que liam `/proc/*/cmdline` foram trocados por pidfiles/lista segura
+    de `/proc` (um processo preso em D-state pode bloquear a leitura de
+    `cmdline`).
+- **`tools/test_apps1534.py`**
+  - Fixtures atualizados: `all.attr` FlexBuffers sintético (sem segredos),
+    fixture de processo no layout 15.3.4 (`attr+0x18` ID + `attr+0x38 -> P -> D`),
+    testes de `--attrs-list/get/field/split/diag`, erro em arquivo inválido,
+    integração `apps.sh list-slots` (legado vs `all.attr`), patch de cache,
+    estático/sintaxe/cópias sincronizadas e binários ARM via `qemu-arm`.
 
-## Limitações / evidência que falta
+## Validação ao vivo (TV H536X, 15.3.4.2402)
 
-- O layout interno do `PluginAttributes` (`+0x10` raiz da árvore, `+0x164`
-  id, `+0xac` pkg path) e do `Plugin` (`+0xfc` attr) ainda é o observado em
-  15.0.4; se a 15.3.4 mudou esses offsets, a descoberta dinâmica não acha o
-  attr e o `pluglist --diag` reporta isso (não há dados locais de 15.3.4 para
-  confirmar). O mesmo vale para `patchtool`/`attrdump` e para os endereços
-  fixos de NDK/vtable/GOT no `apps.sh` (fora do escopo deste fix).
-- O `all.attr` real da TV não está no repo/artefatos locais; o parser cobre
-  os enquadramentos mais prováveis (JSON concatenado com qualquer framing
-  binário), mas se o arquivo não contiver JSON texto (ex.: formato binário
-  proprietário) `--attrs-split` falha com log claro e `list-slots` fica sem
-  slots (sem travar).
-- O `write_patched_attr_json` em 15.3.4 atualiza o cache de sessão usado pelo
-  `apps.sh`/manager; ele **não** reescreve o `all.attr` original da Roku
-  (formato não confirmado). O retag principal continua sendo em memória via
-  `patchtool`.
-- Validação ao vivo na TV 15.3.4 não foi feita (TV intocada).
+- Boot limpo (root+superroot restaurados pelo rootpersist; `chroot_findtask=0`,
+  `chroot_deny_mount=0`, `grsec_lock=0`).
+- `ROKU_HOST=192.168.18.76 MIRAGEM_APP_PACKAGE=.../aria.zip bash tools/apps.sh install aria 291714`
+  → `ok`, slot/runtime `291714`, `/nvram/plugins/291714.zip` e
+  `/nvram/miragem/apps/packages/aria.zip` com o mesmo md5.
+- `patch-aria.out`: todos os `attrset` aplicados (os `theme*` avisam string
+  compartilhada no arquivo, mas o `(mem)` é aplicado na árvore em memória).
+- Antes mesmo do launch: `/query/apps` já lista `291714` como **Ária**; Home
+  mostra o tile correto (`hidden=0`, `classification=Video`, `_c.has_theme=0`),
+  e depois de Home/exit o `all.attr` continua com título **Ária**.
+- Launch NDK: `roNDK`, `aria_ndk` uid 500, display helper DirectFB
+  `system=roku` (`Allocated IPC Compositor layer`, `READY`, `GEOM 1280x720`,
+  `STATS ~8 fps` em repouso), input helper `roku_input_helper` ativo, sem
+  Oops/ban no `dmesg`.
+- Navegação por ECP (setas/Select/Play/Back) refletida em frames reais
+  (1280×720 BGRA): biblioteca, álbum, Now Playing (capa/progresso), pausa,
+  letras e fila; áudio ALSA `hw:0,1` em `RUNNING` (48 kHz S16_LE, 2 canais).
+- Exit via Home encerra app/helpers sem resíduos de processo e sem ban.
 
-## Comandos read-only para coletar a evidência mínima (sem alterar a TV)
+## Observações / limites
 
-Rodar na TV como root (ou via SSH), apenas leitura:
-
-```sh
-ls -la /tmp/ipc/plugins
-wc -c /tmp/ipc/plugins/all.attr 2>/dev/null
-md5sum /tmp/ipc/plugins/all.attr 2>/dev/null
-# formato sem despejar valores sensíveis (só offsets/tamanhos/IDs):
-/tmp/pluglist --attrs-diag /tmp/ipc/plugins/all.attr
-/tmp/pluglist --attrs-list /tmp/ipc/plugins/all.attr
-# se o parser não reconhecer nada, guardar só o cabeçalho (sem valores):
-head -c 256 /tmp/ipc/plugins/all.attr | od -An -tx1 -v
-# descoberta em memória (não escreve no processo):
-pid=$(for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = Application ] && echo ${p#/proc/}; done | sort -n | tail -1)
-/tmp/pluglist --diag "$pid"
-```
-
-Se `--diag` não achar candidato, anexar apenas:
-- saída de `grep -E 'libUILib|Application' /proc/$pid/maps` (endereços bases);
-- saída de `/tmp/pluglist --diag "$pid"`;
-- se possível `sha256sum /bin/Application /usr/lib/libUILib.so` (ou caminho real
-  do `libUILib` no mapa) e a versão/build exata; não é necessário dump de
-  memória nem de credenciais.
-
-Se `--attrs-diag` mostrar `records=0`, anexar `head -c 256 ... | od` acima e
-o tamanho total; isso basta para identificar o enquadramento sem enviar o
-arquivo inteiro com IDs/hashes de dispositivo.
+- O patch NDK/attrs é de sessão (RAM); em reboot o rootpersist restaura root e
+  o `apps.sh install`/`reapply` reaplica o slot. Nada foi gravado em flash.
+- Em 15.3.4 o `mmap` de `/dev/fb1` em `mtk_fbdev` (`do_mstar_fb_mmap`) dispara
+  Oops (`dma_buf_put` de `ERR_PTR(-EBADF)`) e o grsec bane o uid 500 até
+  reboot. O Ária passou a usar apresentação própria (`present_roku.c` +
+  `roku_display_helper` via arquivo tmpfs) sem abrir/mapear fb1; o SDL Roku
+  fica com `ROKU_SDL_PRESENT=0`/`ROKU_SDL_HELPER=0`.
+- `remove`/restore do app não foi exercitado nesta rodada (o foco foi instalar,
+  rodar e validar a persistência do título no ciclo Home/launch).

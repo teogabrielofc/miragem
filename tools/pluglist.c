@@ -50,8 +50,8 @@
 #define MAX_FILE_BYTES (64u * 1024u * 1024u)
 #define MAX_TREE_NODES 512
 #define MAX_TREE_DEPTH 64
-#define MAX_ATTR_SCAN_BYTES (96u * 1024u * 1024u)
-#define DISCOVERY_TIMEOUT_SEC 6
+#define MAX_ATTR_SCAN_BYTES (512u * 1024u * 1024u)
+#define DISCOVERY_TIMEOUT_SEC 12
 
 struct region {
     uint64_t start, end;
@@ -420,6 +420,144 @@ static int scan_vectors(struct result *out, int maxout, uint32_t *best_vec,
     return best;
 }
 
+/* Layout 15.3.4: PluginAttributes tem std::string ID em attr+0x18 (SSO:
+ * ptr=attr+0x20, len em +0x1c, bytes em +0x20) e o storage de atributos via
+ * attr+0x38 -> P -> D. A assinatura do std::string SSO e forte o bastante
+ * para achar os attrs sem depender do vetor de Plugin (que mudou de +0xfc
+ * para +0x144 e nao e mais necessario para o apps.sh). */
+static int valid_install_dir(const char *s, size_t len) {
+    size_t i;
+    if (len < 1 || len >= 16) return 0;
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!(isalnum(c) || c == '+' || c == '/' || c == '=' || c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+static int validate_attr1534(uint32_t attr, char *id_out, size_t idcap) {
+    unsigned char hdr[0xb0];
+    unsigned char db[0xa0];
+    uint32_t sptr, slen, isptr, ilen, P, D;
+    char id[64], idir[32];
+    if ((attr & 3) != 0) return 0;
+    if (!in_region(attr, sizeof(hdr))) return 0;
+    if (rd_mem(attr, hdr, sizeof(hdr)) != 0) return 0;
+    /* +0x00: std::string install_dir (SSO) */
+    sptr = rd32(hdr + 0x00);
+    slen = rd32(hdr + 0x04);
+    if (slen < 1 || slen >= 16 || sptr != attr + 8u) return 0;
+    memcpy(idir, hdr + 8, slen); idir[slen] = 0;
+    if (!valid_install_dir(idir, slen)) return 0;
+    /* +0x18: std::string ID (SSO) */
+    isptr = rd32(hdr + 0x18);
+    ilen = rd32(hdr + 0x1c);
+    if (ilen < 2 || ilen >= 16) return 0;
+    if (isptr != attr + 0x20u) return 0;
+    memcpy(id, hdr + 0x20, ilen);
+    id[ilen] = 0;
+    if (!valid_id(id, ilen)) return 0;
+    /* +0x38 -> P; [P] = D (campos nativos decodificados) */
+    P = rd32(hdr + 0x38);
+    if (P < 0x1000 || (P & 3) != 0 || !in_region(P, 8)) return 0;
+    if (rd32_mem(P, &D) != 0) return 0;
+    if (D < 0x1000 || (D & 3) != 0 || !in_region(D, sizeof(db))) return 0;
+    if (rd_mem(D, db, sizeof(db)) != 0) return 0;
+    /* D+0x80: std::string install_path (SSO ou heap); D+0x98 flag, D+0x9c/0x9d signed_dev */
+    {
+        uint32_t ip_ptr = rd32(db + 0x80), ip_len = rd32(db + 0x84);
+        if (ip_len > 512) return 0;
+        if (ip_ptr == D + 0x88u) {
+            if (ip_len >= 16) return 0;
+        } else {
+            if (ip_ptr < 0x1000 || !in_region(ip_ptr, (uint64_t)ip_len + 1)) return 0;
+        }
+        if (db[0x9c] > 1 || db[0x9d] > 1) return 0;
+        if (db[0x0c] > 1) return 0;
+    }
+    /* D+0x2c: std::string channel_size (SSO) */
+    {
+        uint32_t cs_ptr = rd32(db + 0x2c), cs_len = rd32(db + 0x30);
+        if (cs_len > 32) return 0;
+        if (cs_ptr == D + 0x34u) { /* SSO ok */ }
+        else if (cs_ptr < 0x1000 || !in_region(cs_ptr, (uint64_t)cs_len + 1)) return 0;
+    }
+    if (id_out && idcap) {
+        if (ilen >= idcap) return 0;
+        memcpy(id_out, id, ilen + 1);
+    }
+    return 1;
+}
+
+static int scan_attrs1534(struct result *out, int maxout) {
+    uint64_t scanned = 0;
+    int count = 0;
+    int pass, i, k;
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < nregions; i++) {
+            uint64_t rstart = regions[i].start, rend = regions[i].end;
+            uint32_t pos;
+            int is_heap = strstr(regions[i].name, "[heap]") != NULL;
+            int is_app = strstr(regions[i].name, "Application") != NULL;
+            int is_lib = strstr(regions[i].name, "libUILib") != NULL;
+            int primary = is_heap || is_app || is_lib;
+            if (!regions[i].readable || !regions[i].writable) continue;
+            if (rstart > 0xffffffffULL) continue;
+            if (rend > 0x100000000ULL) rend = 0x100000000ULL;
+            if (rend <= rstart) continue;
+            if (strstr(regions[i].name, "[vvar]") || strstr(regions[i].name, "[vdso]") ||
+                strstr(regions[i].name, "[vsyscall]") || strncmp(regions[i].name, "/dev/", 5) == 0)
+                continue;
+            /* pass 0: heap/Application/libUILib rw; pass 1: demais rw (anon/libs) */
+            if (pass == 0 && !primary) continue;
+            if (pass == 1 && primary) continue;
+            if (pass == 1 && strstr(regions[i].name, "all.attr") != NULL) continue;
+            pos = (uint32_t)(rstart & ~3ULL);
+            while ((uint64_t)pos < rend) {
+                unsigned char buf[65536 + 0x100];
+                size_t want = (size_t)(rend - (uint64_t)pos);
+                size_t off, scan_end;
+                if (want > 65536 + 0x100) want = 65536 + 0x100;
+                if (want < 0xc0) break;
+                if (scanned + want > MAX_ATTR_SCAN_BYTES) break;
+                if (time_up()) return count;
+                if (rd_mem(pos, buf, want) != 0) { pos += 0x1000; continue; }
+                scanned += want;
+                scan_end = want - 0xc0;
+                for (off = 0; off <= scan_end; off += 4) {
+                    uint32_t attr = pos + (uint32_t)off;
+                    uint32_t sptr = rd32(buf + off + 0x18);
+                    uint32_t slen = rd32(buf + off + 0x1c);
+                    char id[64];
+                    int dup = 0;
+                    if (slen < 2 || slen >= 16) continue;
+                    if (sptr != attr + 0x20u) continue;
+                    if ((off & 0xfff) == 0 && time_up()) return count;
+                    if (!validate_attr1534(attr, id, sizeof(id))) continue;
+                    for (k = 0; k < count; k++)
+                        if (!strcmp(out[k].id, id)) { dup = 1; break; }
+                    if (dup) continue;
+                    if (count < maxout) {
+                        memset(&out[count], 0, sizeof(out[count]));
+                        out[count].attr = attr;
+                        strncpy(out[count].id, id, sizeof(out[count].id) - 1);
+                        count++;
+                    }
+                }
+                {
+                    size_t adv = (want > 0x100) ? (want - 0x100) : 0;
+                    adv &= ~3u;
+                    if (adv == 0) break;
+                    pos += (uint32_t)adv;
+                }
+            }
+        }
+        if (count > 0) return count;
+    }
+    return count;
+}
+
 static int scan_attrs_direct(struct result *out, int maxout) {
     uint64_t scanned = 0;
     int pass, i;
@@ -496,7 +634,7 @@ static int scan_attrs_direct(struct result *out, int maxout) {
 }
 
 /* ------------------------------------------------------------------ */
-/* all.attr parser: extrai objetos JSON concatenados com "_id"        */
+/* all.attr (FlexBuffers) -> JSON attr records (formato antigo)       */
 /* ------------------------------------------------------------------ */
 
 struct filebuf {
@@ -517,7 +655,7 @@ static int read_file_all(const char *path, struct filebuf *fb) {
         close(fd);
         return -1;
     }
-    if (st.st_size == 0) { close(fd); fb->data = malloc(1); return fb->data ? 0 : -1; }
+    if (st.st_size == 0) { close(fd); fb->data = (unsigned char *)malloc(1); return fb->data ? 0 : -1; }
     buf = (unsigned char *)malloc((size_t)st.st_size + 1);
     if (!buf) { close(fd); return -1; }
     while (got < (size_t)st.st_size) {
@@ -536,342 +674,543 @@ static int read_file_all(const char *path, struct filebuf *fb) {
     return 0;
 }
 
-static int json_match_object(const unsigned char *buf, size_t size, size_t start, size_t *end) {
-    int depth = 0, instr = 0, esc = 0;
+enum {
+    FB_NULL = 0, FB_INT = 1, FB_UINT = 2, FB_FLOAT = 3, FB_KEY = 4, FB_STRING = 5,
+    FB_INDIRECT_INT = 6, FB_INDIRECT_UINT = 7, FB_INDIRECT_FLOAT = 8, FB_MAP = 9,
+    FB_VECTOR = 10, FB_VECTOR_INT = 11, FB_VECTOR_UINT = 12, FB_VECTOR_FLOAT = 13,
+    FB_VECTOR_KEY = 14, FB_VECTOR_STRING_DEPRECATED = 15, FB_VECTOR_INT2 = 16,
+    FB_VECTOR_UINT2 = 17, FB_VECTOR_FLOAT2 = 18, FB_VECTOR_INT3 = 19,
+    FB_VECTOR_UINT3 = 20, FB_VECTOR_FLOAT3 = 21, FB_VECTOR_INT4 = 22,
+    FB_VECTOR_UINT4 = 23, FB_VECTOR_FLOAT4 = 24, FB_BLOB = 25, FB_BOOL = 26,
+    FB_VECTOR_BOOL = 36
+};
+
+struct fb {
+    const unsigned char *data;
+    size_t len;
+};
+
+struct fbref {
+    size_t pos;
+    unsigned char type;
+    unsigned char packed;
+    unsigned char parent_width;
+    unsigned char byte_width;
+};
+
+struct fbvec {
+    size_t data;
+    size_t size;
+    size_t elem_width;
+    size_t types_pos;
+    size_t keys_start;
+    size_t keys_width;
+    int typed;
+    unsigned char elem_type;
+};
+
+static int fb_width_ok(size_t w) {
+    return w == 1 || w == 2 || w == 4 || w == 8;
+}
+
+static int fb_u(const unsigned char *d, size_t len, size_t pos, size_t w, uint64_t *out) {
+    uint64_t v = 0;
     size_t i;
-    if (start >= size || buf[start] != '{') return -1;
-    for (i = start; i < size; i++) {
-        unsigned char c = buf[i];
-        if (instr) {
-            if (esc) esc = 0;
-            else if (c == '\\') esc = 1;
-            else if (c == '"') instr = 0;
-        } else {
-            if (c == '"') instr = 1;
-            else if (c == '{') depth++;
-            else if (c == '}') {
-                depth--;
-                if (depth == 0) { *end = i; return 0; }
-                if (depth < 0) return -1;
-            }
+    if (!fb_width_ok(w) || pos > len || len - pos < w) return -1;
+    for (i = 0; i < w; i++) v |= (uint64_t)d[pos + i] << (8u * i);
+    *out = v;
+    return 0;
+}
+
+static int fb_mkref(const struct fb *fb, size_t pos, unsigned pw, unsigned packed, struct fbref *r) {
+    unsigned type = packed >> 2;
+    unsigned bw = 1u << (packed & 3u);
+    if (!fb_width_ok(pw) || type > FB_VECTOR_BOOL || bw > 8) return -1;
+    if (pos > fb->len || fb->len - pos < pw) return -1;
+    r->pos = pos;
+    r->type = (unsigned char)type;
+    r->packed = (unsigned char)packed;
+    r->parent_width = (unsigned char)pw;
+    r->byte_width = (unsigned char)bw;
+    return 0;
+}
+
+static int fb_root(const struct fb *fb, struct fbref *r) {
+    unsigned pw, packed;
+    if (fb->len < 4) return -1;
+    pw = fb->data[fb->len - 1];
+    packed = fb->data[fb->len - 2];
+    if (!fb_width_ok(pw) || fb->len < 2u + pw) return -1;
+    return fb_mkref(fb, fb->len - 2u - pw, pw, packed, r);
+}
+
+static int fb_indirect(const struct fb *fb, const struct fbref *r, size_t *target) {
+    uint64_t u;
+    if (fb_u(fb->data, fb->len, r->pos, r->parent_width, &u) != 0) return -1;
+    if (u > r->pos) return -1;
+    *target = r->pos - (size_t)u;
+    return 0;
+}
+
+static int fb_open_vec(const struct fb *fb, const struct fbref *r, struct fbvec *v) {
+    size_t t;
+    uint64_t sz;
+    int type = r->type;
+    memset(v, 0, sizeof(*v));
+    if (fb_indirect(fb, r, &t) != 0) return -1;
+    v->data = t;
+    v->elem_width = r->byte_width;
+    if (!fb_width_ok(v->elem_width)) return -1;
+    if (type == FB_VECTOR || type == FB_MAP) {
+        size_t bytes;
+        if (t < v->elem_width || fb_u(fb->data, fb->len, t - v->elem_width, v->elem_width, &sz) != 0) return -1;
+        if (sz > fb->len) return -1;
+        v->size = (size_t)sz;
+        bytes = v->size * v->elem_width;
+        if (bytes > fb->len - t) return -1;
+        v->types_pos = t + bytes;
+        if (v->types_pos > fb->len || fb->len - v->types_pos < v->size) return -1;
+        v->typed = 0;
+        if (type == FB_MAP) {
+            size_t need = 3u * v->elem_width;
+            uint64_t kw, ku, ks;
+            if (t < need) return -1;
+            if (fb_u(fb->data, fb->len, t - 2u * v->elem_width, v->elem_width, &kw) != 0) return -1;
+            if (fb_u(fb->data, fb->len, t - 3u * v->elem_width, v->elem_width, &ku) != 0) return -1;
+            if (!fb_width_ok((size_t)kw)) return -1;
+            if (ku > (uint64_t)(t - 3u * v->elem_width)) return -1;
+            v->keys_width = (size_t)kw;
+            v->keys_start = (t - 3u * v->elem_width) - (size_t)ku;
+            if (v->keys_start < v->keys_width) return -1;
+            if (fb_u(fb->data, fb->len, v->keys_start - v->keys_width, v->keys_width, &ks) != 0) return -1;
+            if (ks != v->size) return -1;
+            if (v->size && v->size > (fb->len - v->keys_start) / v->keys_width) return -1;
         }
+        return 0;
+    }
+    if (type >= FB_VECTOR_INT && type <= FB_VECTOR_STRING_DEPRECATED) {
+        v->typed = 1;
+        v->elem_type = (unsigned char)(type - FB_VECTOR_INT + FB_INT);
+        if (type == FB_VECTOR_STRING_DEPRECATED) v->elem_type = FB_KEY;
+    } else if (type == FB_VECTOR_BOOL) {
+        v->typed = 1;
+        v->elem_type = FB_BOOL;
+    } else if (type >= FB_VECTOR_INT2 && type <= FB_VECTOR_FLOAT4) {
+        unsigned d = (unsigned)(type - FB_VECTOR_INT2);
+        v->typed = 1;
+        v->size = d / 3u + 2u;
+        v->elem_type = (unsigned char)(d % 3u + FB_INT);
+        if (v->size > (fb->len - t) / v->elem_width) return -1;
+        return 0;
+    } else {
+        return -1;
+    }
+    if (t < v->elem_width || fb_u(fb->data, fb->len, t - v->elem_width, v->elem_width, &sz) != 0) return -1;
+    if (sz > fb->len) return -1;
+    v->size = (size_t)sz;
+    if (v->size > (fb->len - t) / v->elem_width) return -1;
+    return 0;
+}
+
+static int fb_vec_get(const struct fb *fb, const struct fbvec *v, size_t i, struct fbref *r) {
+    size_t pos;
+    unsigned packed;
+    if (i >= v->size) return -1;
+    pos = v->data + i * v->elem_width;
+    if (v->typed) {
+        if (v->elem_type == FB_KEY || v->elem_type == FB_STRING)
+            packed = ((unsigned)v->elem_type << 2) | 0u; /* byte_width=1 (nao usado p/ KEY; strings tipadas sao raras) */
+        else
+            packed = ((unsigned)v->elem_type << 2) | 0u;
+        return fb_mkref(fb, pos, v->elem_width, packed, r);
+    }
+    packed = fb->data[v->types_pos + i];
+    return fb_mkref(fb, pos, v->elem_width, packed, r);
+}
+
+static int fb_map_key(const struct fb *fb, const struct fbvec *m, size_t i, struct fbref *r) {
+    size_t pos;
+    if (m->keys_width == 0 || i >= m->size) return -1;
+    pos = m->keys_start + i * m->keys_width;
+    return fb_mkref(fb, pos, m->keys_width, (FB_KEY << 2) | 0u, r);
+}
+
+static int fb_str_ref(const struct fb *fb, const struct fbref *r, const unsigned char **out, size_t *outlen) {
+    size_t t;
+    if (r->type == FB_KEY) {
+        const unsigned char *nul;
+        if (fb_indirect(fb, r, &t) != 0) return -1;
+        if (t >= fb->len) return -1;
+        nul = (const unsigned char *)memchr(fb->data + t, 0, fb->len - t);
+        if (!nul) return -1;
+        *out = fb->data + t;
+        *outlen = (size_t)(nul - (fb->data + t));
+        return 0;
+    }
+    if (r->type == FB_STRING || r->type == FB_BLOB) {
+        uint64_t n;
+        if (fb_indirect(fb, r, &t) != 0) return -1;
+        if (t < r->byte_width) return -1;
+        if (fb_u(fb->data, fb->len, t - r->byte_width, r->byte_width, &n) != 0) return -1;
+        if (n > fb->len - t) return -1;
+        *out = fb->data + t;
+        *outlen = (size_t)n;
+        return 0;
     }
     return -1;
 }
 
-static int json_parse_string(const unsigned char *buf, size_t size, size_t pos,
-                             size_t *raw_start, size_t *raw_len, size_t *next) {
+/* Converte escalar/string para texto (scratch para numeros/bools). */
+static int fb_val_view(const struct fb *fb, const struct fbref *r,
+                       const unsigned char **out, size_t *outlen, char *scratch, size_t cap) {
+    uint64_t u;
+    if (r->type == FB_STRING || r->type == FB_KEY || r->type == FB_BLOB)
+        return fb_str_ref(fb, r, out, outlen);
+    *out = (const unsigned char *)scratch;
+    *outlen = 0;
+    switch (r->type) {
+    case FB_NULL:
+        scratch[0] = 0;
+        *outlen = 0;
+        return 0;
+    case FB_BOOL:
+        if (fb_u(fb->data, fb->len, r->pos, r->parent_width, &u) != 0) return -1;
+        snprintf(scratch, cap, "%d", u ? 1 : 0);
+        break;
+    case FB_INT: {
+        int64_t s;
+        if (fb_u(fb->data, fb->len, r->pos, r->parent_width, &u) != 0) return -1;
+        if (r->parent_width < 8) {
+            uint64_t sign = (uint64_t)1 << (r->parent_width * 8u - 1u);
+            uint64_t mask = (sign << 1) - 1u;
+            if (u & sign) s = (int64_t)(u | ~mask); else s = (int64_t)(u & mask);
+        } else s = (int64_t)u;
+        snprintf(scratch, cap, "%lld", (long long)s);
+        break;
+    }
+    case FB_UINT:
+        if (fb_u(fb->data, fb->len, r->pos, r->parent_width, &u) != 0) return -1;
+        snprintf(scratch, cap, "%llu", (unsigned long long)u);
+        break;
+    case FB_FLOAT: {
+        float f = 0.0f;
+        double d = 0.0;
+        if (r->parent_width == 4) { memcpy(&f, fb->data + r->pos, 4); snprintf(scratch, cap, "%.9g", (double)f); }
+        else if (r->parent_width == 8) { memcpy(&d, fb->data + r->pos, 8); snprintf(scratch, cap, "%.17g", d); }
+        else return -1;
+        break;
+    }
+    case FB_INDIRECT_INT:
+    case FB_INDIRECT_UINT:
+    case FB_INDIRECT_FLOAT: {
+        size_t t;
+        struct fbref x = *r;
+        if (fb_indirect(fb, r, &t) != 0) return -1;
+        x.pos = t;
+        if (r->type == FB_INDIRECT_INT) x.type = FB_INT;
+        else if (r->type == FB_INDIRECT_UINT) x.type = FB_UINT;
+        else x.type = FB_FLOAT;
+        x.parent_width = r->byte_width;
+        if (!fb_width_ok(x.parent_width)) return -1;
+        return fb_val_view(fb, &x, out, outlen, scratch, cap);
+    }
+    default:
+        return -1;
+    }
+    *outlen = strlen(scratch);
+    return 0;
+}
+
+static int fb_json_str(FILE *f, const unsigned char *s, size_t n) {
     size_t i;
-    if (pos >= size || buf[pos] != '"') return -1;
-    *raw_start = pos + 1;
-    for (i = pos + 1; i < size; i++) {
-        if (buf[i] == '\\') {
-            if (i + 1 >= size) return -1;
-            i++;
-            continue;
+    if (fputc('"', f) == EOF) return -1;
+    for (i = 0; i < n; i++) {
+        unsigned char c = s[i];
+        switch (c) {
+        case '"': if (fputs("\\\"", f) == EOF) return -1; break;
+        case '\\': if (fputs("\\\\", f) == EOF) return -1; break;
+        case '\b': if (fputs("\\b", f) == EOF) return -1; break;
+        case '\f': if (fputs("\\f", f) == EOF) return -1; break;
+        case '\n': if (fputs("\\n", f) == EOF) return -1; break;
+        case '\r': if (fputs("\\r", f) == EOF) return -1; break;
+        case '\t': if (fputs("\\t", f) == EOF) return -1; break;
+        default:
+            if (c < 0x20) { if (fprintf(f, "\\u%04x", (unsigned)c) < 0) return -1; }
+            else if (fputc((int)c, f) == EOF) return -1;
         }
-        if (buf[i] == '"') {
-            *raw_len = i - (pos + 1);
-            *next = i + 1;
+    }
+    return fputc('"', f) == EOF ? -1 : 0;
+}
+
+struct fbwrite {
+    FILE *f;
+    int first;
+};
+
+static int fbw_field(struct fbwrite *w, const unsigned char *key, size_t klen,
+                     const unsigned char *val, size_t vlen) {
+    if (!w->first && fputc(',', w->f) == EOF) return -1;
+    w->first = 0;
+    if (fb_json_str(w->f, key, klen) != 0) return -1;
+    if (fputc(':', w->f) == EOF) return -1;
+    return fb_json_str(w->f, val, vlen);
+}
+
+static int fbw_field_cstr(struct fbwrite *w, const char *key,
+                          const unsigned char *val, size_t vlen) {
+    return fbw_field(w, (const unsigned char *)key, strlen(key), val, vlen);
+}
+
+static int fbw_scalar(struct fbwrite *w, const char *key, const struct fb *fb,
+                      const struct fbref *r, char *scratch, size_t scap) {
+    const unsigned char *p = NULL;
+    size_t n = 0;
+    if (fb_val_view(fb, r, &p, &n, scratch, scap) != 0) return -1;
+    return fbw_field_cstr(w, key, p, n);
+}
+
+/* valida e escreve um registro plugin (id + [install_dir, [9 campos]]). */
+static int fb_write_record(FILE *out, const struct fb *fb, const unsigned char *id, size_t idlen,
+                           const struct fbref *valref, int *records) {
+    struct fbvec outer, inner, attrs;
+    struct fbref e, in, ar;
+    char scratch[128];
+    size_t i;
+    struct fbwrite w;
+    if (fb_open_vec(fb, valref, &outer) != 0 || outer.typed || outer.size < 2) return -1;
+    if (fb_vec_get(fb, &outer, 1, &e) != 0) return -1;
+    if (fb_open_vec(fb, &e, &inner) != 0 || inner.typed || inner.size < 9) return -1;
+    if (fb_vec_get(fb, &inner, 8, &e) != 0) return -1;
+    if (fb_open_vec(fb, &e, &attrs) != 0 || attrs.typed || attrs.keys_width == 0) return -1;
+    w.f = out;
+    w.first = 1;
+    if (fputc('{', out) == EOF) return -1;
+    if (fbw_field_cstr(&w, "_id", id, idlen) != 0) return -1;
+    {
+        static const char *names[8] = {
+            "_channel_size", "_checksum", "_dev_id", "_install_path",
+            "_is_signed_dev", "_location", "_pkg_path", "_sync_scope"
+        };
+        for (i = 0; i < 8; i++) {
+            if (fb_vec_get(fb, &inner, i, &in) != 0) return -1;
+            if (i == 4 && (in.type == FB_BOOL || in.type == FB_UINT || in.type == FB_INT)) {
+                uint64_t b = 0;
+                if (fb_u(fb->data, fb->len, in.pos, in.parent_width, &b) != 0) return -1;
+                snprintf(scratch, sizeof(scratch), "%d", b ? 1 : 0);
+                if (fbw_field_cstr(&w, names[i], (const unsigned char *)scratch, strlen(scratch)) != 0) return -1;
+            } else {
+                if (fbw_scalar(&w, names[i], fb, &in, scratch, sizeof(scratch)) != 0) return -1;
+            }
+        }
+    }
+    for (i = 0; i < attrs.size; i++) {
+        struct fbref kr, vr;
+        const unsigned char *kp = NULL, *vp = NULL;
+        size_t kn = 0, vn = 0;
+        char kbuf[300];
+        if (fb_map_key(fb, &attrs, i, &kr) != 0) return -1;
+        if (fb_str_ref(fb, &kr, &kp, &kn) != 0 || kn >= 250) return -1;
+        if (fb_vec_get(fb, &attrs, i, &vr) != 0) return -1;
+        if (fb_val_view(fb, &vr, &vp, &vn, scratch, sizeof(scratch)) != 0) return -1;
+        if (kn >= 2 && kp[0] == 'm' && kp[1] == '.') {
+            if (kn >= sizeof(kbuf)) return -1;
+            memcpy(kbuf, kp, kn); kbuf[kn] = 0;
+        } else {
+            snprintf(kbuf, sizeof(kbuf), "m.%.*s", (int)kn, (const char *)kp);
+        }
+        if (fbw_field_cstr(&w, kbuf, vp, vn) != 0) return -1;
+    }
+    if (fputs("}\n", out) == EOF) return -1;
+    if (records) (*records)++;
+    (void)ar;
+    return 0;
+}
+
+static int fb_find_value(const struct fb *fb, const char *id, struct fbref *out) {
+    struct fbref root, kr, vr;
+    struct fbvec m;
+    size_t i, want = strlen(id);
+    if (fb_root(fb, &root) != 0 || root.type != FB_MAP) return -1;
+    if (fb_open_vec(fb, &root, &m) != 0) return -1;
+    for (i = 0; i < m.size; i++) {
+        const unsigned char *kp = NULL;
+        size_t kn = 0;
+        if (fb_map_key(fb, &m, i, &kr) != 0) return -1;
+        if (fb_str_ref(fb, &kr, &kp, &kn) != 0) continue;
+        if (kn == want && !memcmp(kp, id, want)) {
+            if (fb_vec_get(fb, &m, i, &vr) != 0) return -1;
+            *out = vr;
             return 0;
         }
     }
     return -1;
 }
 
-static int json_skip_ws(const unsigned char *buf, size_t size, size_t *pos) {
-    while (*pos < size && (buf[*pos] == ' ' || buf[*pos] == '\t' ||
-                           buf[*pos] == '\r' || buf[*pos] == '\n'))
-        (*pos)++;
-    return *pos < size ? 0 : -1;
-}
-
-static int json_skip_compound(const unsigned char *buf, size_t size, size_t pos, size_t *next) {
-    if (pos >= size) return -1;
-    if (buf[pos] == '{') {
-        size_t e;
-        if (json_match_object(buf, size, pos, &e) != 0) return -1;
-        *next = e + 1;
-        return 0;
-    }
-    if (buf[pos] == '[') {
-        int depth = 0, instr = 0, esc = 0;
-        size_t i;
-        for (i = pos; i < size; i++) {
-            unsigned char c = buf[i];
-            if (instr) {
-                if (esc) esc = 0;
-                else if (c == '\\') esc = 1;
-                else if (c == '"') instr = 0;
-            } else {
-                if (c == '"') instr = 1;
-                else if (c == '[') depth++;
-                else if (c == ']') {
-                    depth--;
-                    if (depth == 0) { *next = i + 1; return 0; }
-                    if (depth < 0) return -1;
-                }
-            }
-        }
-        return -1;
-    }
-    return -1;
-}
-
-static int json_skip_value(const unsigned char *buf, size_t size, size_t pos, size_t limit, size_t *next) {
-    size_t i;
-    if (pos >= limit) return -1;
-    if (buf[pos] == '"') {
-        size_t rs, rl, nx;
-        if (json_parse_string(buf, size, pos, &rs, &rl, &nx) != 0) return -1;
-        *next = nx;
-        return 0;
-    }
-    if (buf[pos] == '{' || buf[pos] == '[') return json_skip_compound(buf, size, pos, next);
-    for (i = pos; i < limit; i++) {
-        if (buf[i] == ',' || buf[i] == '}' || buf[i] == ']' ||
-            buf[i] == ' ' || buf[i] == '\t' || buf[i] == '\r' || buf[i] == '\n')
-            break;
-    }
-    if (i == pos) return -1;
-    *next = i;
-    return 0;
-}
-
-/* Procura key de primeiro nivel no objeto [start,end] e devolve valor string bruto. */
-static int json_find_string_field(const unsigned char *buf, size_t size,
-                                  size_t start, size_t end, const char *want,
-                                  size_t *val_start, size_t *val_len) {
-    size_t p = start + 1;
-    if (start >= size || buf[start] != '{') return -1;
-    while (p <= end && p < size) {
-        size_t ks, kl, nx, vs, vl;
-        if (json_skip_ws(buf, size, &p) != 0) return -1;
-        if (p > end) return -1;
-        if (buf[p] == '}') return -1;
-        if (buf[p] == ',') { p++; continue; }
-        if (json_parse_string(buf, size, p, &ks, &kl, &nx) != 0) return -1;
-        p = nx;
-        if (json_skip_ws(buf, size, &p) != 0 || p > end || buf[p] != ':') return -1;
-        p++;
-        if (json_skip_ws(buf, size, &p) != 0 || p > end) return -1;
-        if (buf[p] == '"') {
-            if (json_parse_string(buf, size, p, &vs, &vl, &nx) != 0) return -1;
-            if (kl == strlen(want) && !memcmp(buf + ks, want, kl)) {
-                *val_start = vs;
-                *val_len = vl;
-                return 0;
-            }
-            p = nx;
-        } else {
-            if (p < end && (buf[p] == '{' || buf[p] == '[')) {
-                if (json_skip_compound(buf, size, p, &nx) != 0) return -1;
-                p = nx;
-            } else {
-                if (json_skip_value(buf, size, p, end + 1, &nx) != 0) return -1;
-                p = nx;
-            }
-        }
-    }
-    return -1;
-}
-
-static int extract_records(const struct filebuf *fb, struct attrrec **out_recs, size_t *out_n) {
-    size_t cap = 0, n = 0;
-    struct attrrec *recs = NULL;
-    size_t i = 0;
-    while (i < fb->len) {
-        if (fb->data[i] == '{') {
-            size_t j = i + 1;
-            while (j < fb->len && (fb->data[j] == ' ' || fb->data[j] == '\t' ||
-                                   fb->data[j] == '\r' || fb->data[j] == '\n'))
-                j++;
-            if (j < fb->len && fb->data[j] == '"') {
-                size_t end;
-                if (json_match_object(fb->data, fb->len, i, &end) == 0) {
-                    size_t vs, vl;
-                    if (json_find_string_field(fb->data, fb->len, i, end, "_id", &vs, &vl) == 0 &&
-                        valid_id((const char *)fb->data + vs, vl)) {
-                        if (n == cap) {
-                            size_t ncap = cap ? cap * 2 : 64;
-                            struct attrrec *nr = (struct attrrec *)realloc(recs, ncap * sizeof(*recs));
-                            if (!nr) { free(recs); return -1; }
-                            recs = nr; cap = ncap;
-                        }
-                        recs[n].start = i;
-                        recs[n].end = end;
-                        memset(recs[n].id, 0, sizeof(recs[n].id));
-                        memcpy(recs[n].id, fb->data + vs, vl);
-                        recs[n].id[vl] = 0;
-                        n++;
-                        i = end + 1;
-                        continue;
-                    }
-                }
-            }
-        }
-        i++;
-    }
-    *out_recs = recs;
-    *out_n = n;
-    return 0;
-}
-
-static int write_object_normalized(FILE *f, const unsigned char *buf, size_t start, size_t end) {
-    int instr = 0, esc = 0;
-    size_t i;
-    if (fputc('{', f) == EOF) return -1;
-    for (i = start + 1; i <= end; i++) {
-        unsigned char c = buf[i];
-        if (instr) {
-            if (esc) esc = 0;
-            else if (c == '\\') esc = 1;
-            else if (c == '"') instr = 0;
-            if (fputc(c, f) == EOF) return -1;
-        } else {
-            if (c == '"') { instr = 1; if (fputc(c, f) == EOF) return -1; }
-            else if (c == '\r' || c == '\n' || c == '\t') {
-                if (fputc(' ', f) == EOF) return -1;
-            } else {
-                if (fputc(c, f) == EOF) return -1;
-            }
-        }
-    }
-    if (fputc('\n', f) == EOF) return -1;
-    return 0;
-}
-
-static int decode_json_string(const unsigned char *raw, size_t len, char *out, size_t outcap) {
-    size_t i, o = 0;
-    if (!outcap) return 0;
-    for (i = 0; i < len && o + 1 < outcap; i++) {
-        unsigned char c = raw[i];
-        if (c != '\\') {
-            if (c != 0) out[o++] = (char)c;
-            continue;
-        }
-        if (++i >= len) break;
-        c = raw[i];
-        switch (c) {
-            case '"': out[o++] = '"'; break;
-            case '\\': out[o++] = '\\'; break;
-            case '/': out[o++] = '/'; break;
-            case 'b': out[o++] = '\b'; break;
-            case 'f': out[o++] = '\f'; break;
-            case 'n': out[o++] = '\n'; break;
-            case 'r': out[o++] = '\r'; break;
-            case 't': out[o++] = '\t'; break;
-            case 'u': {
-                unsigned v = 0;
-                int k;
-                if (i + 4 >= len) break;
-                for (k = 1; k <= 4; k++) {
-                    unsigned char h = raw[i + (size_t)k];
-                    v <<= 4;
-                    if (h >= '0' && h <= '9') v |= (unsigned)(h - '0');
-                    else if (h >= 'a' && h <= 'f') v |= (unsigned)(h - 'a' + 10);
-                    else if (h >= 'A' && h <= 'F') v |= (unsigned)(h - 'A' + 10);
-                    else { v = 0; break; }
-                }
-                i += 4;
-                if (v != 0) {
-                    if (v < 0x80) out[o++] = (char)v;
-                    else if (v < 0x800) {
-                        if (o + 2 >= outcap) break;
-                        out[o++] = (char)(0xc0 | (v >> 6));
-                        out[o++] = (char)(0x80 | (v & 0x3f));
-                    } else {
-                        if (o + 3 >= outcap) break;
-                        out[o++] = (char)(0xe0 | (v >> 12));
-                        out[o++] = (char)(0x80 | ((v >> 6) & 0x3f));
-                        out[o++] = (char)(0x80 | (v & 0x3f));
-                    }
-                }
-                break;
-            }
-            default: out[o++] = (char)c; break;
-        }
-    }
-    out[o] = 0;
-    return (int)o;
-}
-
 static int cmd_attrs_list(const char *path) {
-    struct filebuf fb;
-    struct attrrec *recs = NULL;
-    size_t n = 0, i;
-    if (read_file_all(path, &fb) != 0) {
+    struct filebuf file;
+    struct fb fb;
+    struct fbref root, kr, vr;
+    struct fbvec m;
+    size_t i;
+    int any = 0;
+    if (read_file_all(path, &file) != 0) {
         fprintf(stderr, "pluglist: nao consegui ler %s\n", path);
         return 1;
     }
-    if (extract_records(&fb, &recs, &n) != 0) { free(fb.data); return 1; }
-    for (i = 0; i < n; i++) printf("%s\n", recs[i].id);
-    free(recs); free(fb.data);
-    return n ? 0 : 2;
+    fb.data = file.data; fb.len = file.len;
+    if (fb_root(&fb, &root) != 0 || root.type != FB_MAP || fb_open_vec(&fb, &root, &m) != 0) {
+        free(file.data);
+        fprintf(stderr, "pluglist: %s nao e um FlexBuffers map valido\n", path);
+        return 2;
+    }
+    for (i = 0; i < m.size; i++) {
+        const unsigned char *kp = NULL;
+        size_t kn = 0;
+        if (fb_map_key(&fb, &m, i, &kr) != 0) continue;
+        if (fb_str_ref(&fb, &kr, &kp, &kn) != 0 || !valid_id((const char *)kp, kn)) continue;
+        if (fb_vec_get(&fb, &m, i, &vr) != 0) continue;
+        printf("%.*s\n", (int)kn, (const char *)kp);
+        any = 1;
+    }
+    free(file.data);
+    return any ? 0 : 2;
 }
 
 static int cmd_attrs_get(const char *path, const char *id) {
-    struct filebuf fb;
-    struct attrrec *recs = NULL;
-    size_t n = 0, i;
+    struct filebuf file;
+    struct fb fb;
+    struct fbref vr, root, kr;
+    struct fbvec m;
+    size_t i;
     int found = 0;
-    if (read_file_all(path, &fb) != 0) return 1;
-    if (extract_records(&fb, &recs, &n) != 0) { free(fb.data); return 1; }
-    for (i = 0; i < n; i++) {
-        if (!strcmp(recs[i].id, id)) {
-            write_object_normalized(stdout, fb.data, recs[i].start, recs[i].end);
-            found = 1;
-        }
+    if (read_file_all(path, &file) != 0) {
+        fprintf(stderr, "pluglist: nao consegui ler %s\n", path);
+        return 1;
     }
-    free(recs); free(fb.data);
+    fb.data = file.data; fb.len = file.len;
+    if (fb_root(&fb, &root) != 0 || root.type != FB_MAP || fb_open_vec(&fb, &root, &m) != 0) {
+        free(file.data);
+        return 2;
+    }
+    for (i = 0; i < m.size; i++) {
+        const unsigned char *kp = NULL;
+        size_t kn = 0;
+        if (fb_map_key(&fb, &m, i, &kr) != 0 || fb_str_ref(&fb, &kr, &kp, &kn) != 0) continue;
+        if (kn != strlen(id) || memcmp(kp, id, kn)) continue;
+        if (fb_vec_get(&fb, &m, i, &vr) != 0) continue;
+        if (fb_write_record(stdout, &fb, kp, kn, &vr, NULL) == 0) found = 1;
+        break;
+    }
+    free(file.data);
     return found ? 0 : 2;
 }
 
 static int cmd_attrs_field(const char *path, const char *id, const char *key) {
-    struct filebuf fb;
-    struct attrrec *recs = NULL;
-    size_t n = 0, i, vs = 0, vl = 0;
+    struct filebuf file;
+    struct fb fb;
+    struct fbref vr, root, kr, in, ar, e;
+    struct fbvec m, outer, inner, attrs;
+    size_t i;
     int found = 0;
-    char decoded[4096];
-    if (read_file_all(path, &fb) != 0) return 1;
-    if (extract_records(&fb, &recs, &n) != 0) { free(fb.data); return 1; }
-    for (i = 0; i < n; i++) {
-        if (strcmp(recs[i].id, id)) continue;
-        if (json_find_string_field(fb.data, fb.len, recs[i].start, recs[i].end,
-                                   key, &vs, &vl) == 0) {
-            decode_json_string(fb.data + vs, vl, decoded, sizeof(decoded));
-            printf("%s\n", decoded);
-            found = 1;
-        }
+    char scratch[256];
+    if (read_file_all(path, &file) != 0) return 1;
+    fb.data = file.data; fb.len = file.len;
+    if (fb_root(&fb, &root) != 0 || root.type != FB_MAP || fb_open_vec(&fb, &root, &m) != 0) {
+        free(file.data);
+        return 2;
     }
-    free(recs); free(fb.data);
+    for (i = 0; i < m.size && !found; i++) {
+        const unsigned char *kp = NULL;
+        size_t kn = 0;
+        if (fb_map_key(&fb, &m, i, &kr) != 0 || fb_str_ref(&fb, &kr, &kp, &kn) != 0) continue;
+        if (kn != strlen(id) || memcmp(kp, id, kn)) continue;
+        if (fb_vec_get(&fb, &m, i, &vr) != 0) break;
+        if (fb_open_vec(&fb, &vr, &outer) != 0 || outer.typed || outer.size < 2) break;
+        if (fb_vec_get(&fb, &outer, 1, &e) != 0 || fb_open_vec(&fb, &e, &inner) != 0 || inner.typed || inner.size < 9) break;
+        {
+            static const char *names[8] = {
+                "_channel_size", "_checksum", "_dev_id", "_install_path",
+                "_is_signed_dev", "_location", "_pkg_path", "_sync_scope"
+            };
+            int k;
+            if (!strcmp(key, "_id")) {
+                printf("%.*s\n", (int)kn, (const char *)kp);
+                found = 1;
+                break;
+            }
+            for (k = 0; k < 8; k++) {
+                if (strcmp(key, names[k])) continue;
+                if (fb_vec_get(&fb, &inner, (size_t)k, &in) != 0) break;
+                if (k == 4 && (in.type == FB_BOOL || in.type == FB_UINT || in.type == FB_INT)) {
+                    uint64_t b = 0;
+                    if (fb_u(fb.data, fb.len, in.pos, in.parent_width, &b) != 0) break;
+                    printf("%d\n", b ? 1 : 0);
+                } else {
+                    const unsigned char *vp = NULL;
+                    size_t vn = 0;
+                    if (fb_val_view(&fb, &in, &vp, &vn, scratch, sizeof(scratch)) != 0) break;
+                    printf("%.*s\n", (int)vn, (const char *)vp);
+                }
+                found = 1;
+                break;
+            }
+            if (found) break;
+        }
+        if (fb_vec_get(&fb, &inner, 8, &e) != 0 || fb_open_vec(&fb, &e, &attrs) != 0) break;
+        {
+            const char *want = key;
+            size_t j;
+            if (!strncmp(want, "m.", 2)) want += 2;
+            for (j = 0; j < attrs.size; j++) {
+                const unsigned char *ap = NULL, *vp = NULL;
+                size_t an = 0, vn = 0;
+                if (fb_map_key(&fb, &attrs, j, &kr) != 0 || fb_str_ref(&fb, &kr, &ap, &an) != 0) continue;
+                if (an != strlen(want) || memcmp(ap, want, an)) continue;
+                if (fb_vec_get(&fb, &attrs, j, &ar) != 0) break;
+                if (fb_val_view(&fb, &ar, &vp, &vn, scratch, sizeof(scratch)) != 0) break;
+                printf("%.*s\n", (int)vn, (const char *)vp);
+                found = 1;
+                break;
+            }
+        }
+        break;
+    }
+    free(file.data);
     return found ? 0 : 2;
 }
 
 static int cmd_attrs_split(const char *path, const char *outdir) {
-    struct filebuf fb;
-    struct attrrec *recs = NULL;
-    size_t n = 0, i;
+    struct filebuf file;
+    struct fb fb;
+    struct fbref root, kr, vr;
+    struct fbvec m;
+    size_t i;
+    int written = 0;
     DIR *d;
     struct dirent *de;
     char tmppath[PATH_MAX], dstpath[PATH_MAX];
-    int written = 0;
-    if (read_file_all(path, &fb) != 0) {
+    if (read_file_all(path, &file) != 0) {
         fprintf(stderr, "pluglist: nao consegui ler %s\n", path);
         return 1;
     }
-    if (extract_records(&fb, &recs, &n) != 0 || n == 0) {
-        free(recs); free(fb.data);
-        fprintf(stderr, "pluglist: nenhum registro com _id em %s\n", path);
+    fb.data = file.data; fb.len = file.len;
+    if (fb_root(&fb, &root) != 0 || root.type != FB_MAP || fb_open_vec(&fb, &root, &m) != 0) {
+        free(file.data);
+        fprintf(stderr, "pluglist: %s nao e um FlexBuffers map valido\n", path);
+        return 2;
+    }
+    if (m.size == 0) {
+        free(file.data);
+        fprintf(stderr, "pluglist: nenhum registro em %s\n", path);
         return 2;
     }
     if (mkdir(outdir, 0755) != 0 && errno != EEXIST) {
         fprintf(stderr, "pluglist: nao consegui criar %s\n", outdir);
-        free(recs); free(fb.data);
+        free(file.data);
         return 1;
     }
     d = opendir(outdir);
-    if (!d) { free(recs); free(fb.data); return 1; }
+    if (!d) { free(file.data); return 1; }
     while ((de = readdir(d)) != NULL) {
         size_t l = strlen(de->d_name);
         if (l > 5 && !strcmp(de->d_name + l - 5, ".attr")) {
@@ -880,51 +1219,83 @@ static int cmd_attrs_split(const char *path, const char *outdir) {
         }
     }
     closedir(d);
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < m.size; i++) {
+        const unsigned char *kp = NULL;
+        size_t kn = 0;
         FILE *f;
-        if (!valid_id(recs[i].id, strlen(recs[i].id))) continue;
-        if (!strcmp(recs[i].id, ".") || !strcmp(recs[i].id, "..")) continue;
-        snprintf(tmppath, sizeof(tmppath), "%s/.tmp.%s.%ld", outdir, recs[i].id, (long)getpid());
-        snprintf(dstpath, sizeof(dstpath), "%s/%s.attr", outdir, recs[i].id);
+        char idbuf[130];
+        if (fb_map_key(&fb, &m, i, &kr) != 0) continue;
+        if (fb_str_ref(&fb, &kr, &kp, &kn) != 0) continue;
+        if (!valid_id((const char *)kp, kn)) continue;
+        memcpy(idbuf, kp, kn); idbuf[kn] = 0;
+        if (!strcmp(idbuf, ".") || !strcmp(idbuf, "..")) continue;
+        if (fb_vec_get(&fb, &m, i, &vr) != 0) continue;
+        snprintf(tmppath, sizeof(tmppath), "%s/.tmp.%s.%ld", outdir, idbuf, (long)getpid());
+        snprintf(dstpath, sizeof(dstpath), "%s/%s.attr", outdir, idbuf);
         f = fopen(tmppath, "wb");
         if (!f) continue;
-        if (write_object_normalized(f, fb.data, recs[i].start, recs[i].end) != 0) {
-            fclose(f); unlink(tmppath); continue;
+        {
+            int wrote_ok = 0;
+            int recs = 0;
+            /* grava primeiro em memoria? fb_write_record valida antes de escrever;
+               se falhar, descarta o temporario. */
+            if (fb_write_record(f, &fb, kp, kn, &vr, &recs) == 0 && recs == 1) wrote_ok = 1;
+            if (fclose(f) != 0) wrote_ok = 0;
+            if (!wrote_ok) { unlink(tmppath); continue; }
         }
-        fclose(f);
         chmod(tmppath, 0644);
         if (rename(tmppath, dstpath) == 0) written++;
         else unlink(tmppath);
     }
     printf("attrs=%d\n", written);
-    free(recs); free(fb.data);
+    free(file.data);
     return written ? 0 : 2;
 }
 
 static int cmd_attrs_diag(const char *path) {
-    struct filebuf fb;
-    struct attrrec *recs = NULL;
-    size_t n = 0, i;
-    size_t nonprint = 0;
-    if (read_file_all(path, &fb) != 0) {
+    struct filebuf file;
+    struct fb fb;
+    struct fbref root, kr, vr;
+    struct fbvec m;
+    size_t i;
+    int records = 0;
+    if (read_file_all(path, &file) != 0) {
         fprintf(stderr, "pluglist: nao consegui ler %s\n", path);
         return 1;
     }
-    if (extract_records(&fb, &recs, &n) != 0) { free(fb.data); return 1; }
-    for (i = 0; i < fb.len; i++) {
-        unsigned char c = fb.data[i];
-        if (c != 0 && (c < 0x20 || c > 0x7e) && c != '\n' && c != '\r' && c != '\t')
-            nonprint++;
+    fb.data = file.data; fb.len = file.len;
+    if (fb_root(&fb, &root) != 0 || root.type != FB_MAP || fb_open_vec(&fb, &root, &m) != 0) {
+        printf("file=%s bytes=%zu format=unknown records=0\n", path, file.len);
+        free(file.data);
+        return 2;
     }
-    printf("file=%s bytes=%zu records=%zu nonprint_bytes=%zu\n",
-           path, fb.len, n, nonprint);
-    for (i = 0; i < n; i++) {
-        printf("record[%zu] offset=%zu length=%zu id=%s\n",
-               i, recs[i].start, recs[i].end - recs[i].start + 1, recs[i].id);
+    printf("file=%s bytes=%zu format=flexbuffers records=%zu root_bytes=%zu\n", path, file.len, m.size, m.size);
+    for (i = 0; i < m.size; i++) {
+        const unsigned char *kp = NULL;
+        size_t kn = 0;
+        int ok = 0;
+        if (fb_map_key(&fb, &m, i, &kr) != 0 || fb_str_ref(&fb, &kr, &kp, &kn) != 0) continue;
+        if (!valid_id((const char *)kp, kn)) continue;
+        if (fb_vec_get(&fb, &m, i, &vr) != 0) continue;
+        {
+            struct fbvec outer, inner;
+            struct fbref e;
+            if (fb_open_vec(&fb, &vr, &outer) == 0 && !outer.typed && outer.size >= 2 &&
+                fb_vec_get(&fb, &outer, 1, &e) == 0 && fb_open_vec(&fb, &e, &inner) == 0 &&
+                !inner.typed && inner.size >= 9) ok = 1;
+        }
+        if (!ok) continue;
+        printf("record[%d] id=%.*s\n", records, (int)kn, (const char *)kp);
+        records++;
     }
-    free(recs); free(fb.data);
-    return n ? 0 : 2;
+    printf("records=%d\n", records);
+    free(file.data);
+    return records ? 0 : 2;
 }
+
+/* ------------------------------------------------------------------ */
+/* CLI                                                                 */
+/* ------------------------------------------------------------------ */
 
 static void usage(FILE *f) {
     fprintf(f,
@@ -1035,6 +1406,18 @@ static int run_process_mode(int pid, int have_explicit, uint32_t explicit_addr, 
         }
     }
 
+    /* 3.5) layout 15.3.4: PluginAttributes com ID SSO em attr+0x18 */
+    if (!time_up()) {
+        int n = scan_attrs1534(results, MAX_RESULTS);
+        if (n > 0) {
+            direct = 1;
+            found = n;
+            if (diag) fprintf(stderr, "diag: attr scan 15.3.4 valid=%d\n", n);
+            goto done;
+        }
+        if (diag) fprintf(stderr, "diag: varredura 15.3.4 sem candidato\n");
+    }
+
     /* 4) varredura de mappings rw procurando o vetor de Plugin validado */
     if (time_up()) { if (diag) fprintf(stderr, "diag: timeout antes da varredura\n"); }
     else {
@@ -1068,7 +1451,7 @@ done:
     alarm(0);
     close(memfd);
     memfd = -1;
-    if (!found || timed_out) {
+    if (!found) {
         if (diag || !timed_out)
             fprintf(stderr, "pluglist: nenhum PluginAttributes valido encontrado (timeout=%d)\n",
                     (int)timed_out);
