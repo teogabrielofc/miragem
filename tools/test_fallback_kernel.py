@@ -669,6 +669,23 @@ def test_aoc_8300x_integration():
         assert env["model_numbers"] == mn and env["model_names"] == md
         assert env["build"] == bld and env["kernel"] == "3.10.108-grsec-rt122"
         assert "ghostlock_version" not in env
+    # integracao after_root/manager/API: AOC sem H536X/GhostLock, superroot via sysctl
+    ar = open(os.path.join(root, "tools", "roku_after_root.sh"), encoding="utf-8").read()
+    for needle in ("aoc_targets.json", "exploit_method=dev-system-spi", "SROOT_AOC",
+                   "APPS reapply skip helpers ausentes", "GhostLock/srpatch NAO aplicavel"):
+        assert needle in ar, needle
+    sroot = open(os.path.join(root, "exploit", "parsejson", "sroot_tool.c"), encoding="utf-8").read()
+    assert "ENOENT" in sroot and "SKIP %-24s" in sroot
+    mg = open(os.path.join(root, "tools", "miragemd.c"), encoding="utf-8").read()
+    for needle in ("aoc_live_probe", "AOC_TARGETS", "dev-system-spi", "AOC 8300X usa dev-system-spi"):
+        assert needle in mg, needle
+    brs = open(os.path.join(root, "apps", "miragem-roku", "components", "MiragemScene.brs"), encoding="utf-8").read()
+    for needle in ("pkg:/data/aoc8300x/aoc_targets.json", "findAocParseJsonTarget",
+                   "aocTargetEnvText", "writeAocTargetFiles"):
+        assert needle in brs, needle
+    for fn in ("tools/roku_after_root.sh", "tools/install_manager.sh"):
+        r = subprocess.run(["sh", "-n", os.path.join(root, fn)], capture_output=True, text=True)
+        assert r.returncode == 0, (fn, r.stderr)
     # codigo-fonte/headers
     h = open(os.path.join(root, "exploit", "aoc8300x", "aoc_target.h"), encoding="utf-8").read()
     for s in ("AGG.34E02402A", "AGH.04E00853A", "8309X", "43S5195", "8308X", "32S5195",

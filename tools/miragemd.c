@@ -53,6 +53,15 @@
 #define STORE_DEF_NAME "Miragem Apps"
 #define STORE_DEF_URL  "https://raw.githubusercontent.com/teogabrielofc/miragem-apps/main/index.json"
 
+typedef struct target_s {
+    char id[64], build[64], kernel[64], os[32], lock[32];
+    char exploit_method[32], plid[16], kernel_build[80], model[192];
+    int supported, lock_optional, ghostlock_version;
+} target_t;
+static void target_load(target_t *t);
+static int aoc_live_probe(target_t *t, int *build_ok, int *kernel_ok,
+                          int *model_ok, char *why, size_t whyn);
+
 static int g_port = DEF_PORT;
 static char g_dir[512] = DEF_DIR;
 static char g_bind[64] = "127.0.0.1";
@@ -210,20 +219,26 @@ static void jstr(char *dst, size_t n, const char *src){
 static void api_status(int c){
     int tvsh = tcp_open(2222);
     char agree[64] = "", ver[128] = "", model[128] = "", up[64] = "0";
+    target_t pt;
+    int pb = 0, pk = 0, pm = 0;
+    char pwhy[192] = "";
     read_cmd(LINKDBE " " LINKDB " -g Developer/Agree 2>/dev/null", agree, sizeof agree);
     read_cmd("cat /etc/build-info 2>/dev/null", ver, sizeof ver);
     read_cmd("cat /proc/device-tree/model 2>/dev/null", model, sizeof model);
     read_cmd("cut -d. -f1 /proc/uptime 2>/dev/null", up, sizeof up);
-    char ea[128], ev[256], em[256];
+    target_load(&pt);
+    (void)aoc_live_probe(&pt, &pb, &pk, &pm, pwhy, sizeof pwhy);
+    char ea[128], ev[256], em[256], eid[128], emeth[96];
     jstr(ea,sizeof ea,agree); jstr(ev,sizeof ev,ver); jstr(em,sizeof em,model);
-    char body[1200];
+    jstr(eid,sizeof eid,pt.id); jstr(emeth,sizeof emeth,pt.exploit_method[0]?pt.exploit_method:"ghostlock-u32-write");
+    char body[1600];
     int n = snprintf(body,sizeof body,
         "{\"root\":true,\"tvsh\":%s,\"port\":2222,"
         "\"devmode\":%s,\"devagree\":\"%s\",\"version\":\"%s\",\"model\":\"%s\","
-        "\"uptime\":%ld,\"agent\":%s}",
+        "\"uptime\":%ld,\"agent\":%s,\"target\":\"%s\",\"exploit_method\":\"%s\"}",
         tvsh?"true":"false",
         (!strcmp(agree,"true"))?"true":"false", ea, ev, em,
-        atol(up), agent_listening(1)?"true":"false");
+        atol(up), agent_listening(1)?"true":"false", eid, emeth);
     char hdr[256];
     int hl = snprintf(hdr,sizeof hdr,
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
@@ -543,14 +558,38 @@ static void api_screen_action(int c, const char *sub){
     send_json(c, body);
 }
 
+/* Tabela AOC 8300X (espelha aoc_targets.json / exploit/aoc8300x/aoc_target.h).
+ * O metodo e' dev-system-spi (/dev/system -> modprobe_path/grsec_lock), NUNCA
+ * GhostLock/srpatch. Os dados de build/kernel/modelo sao conferidos por inteiro
+ * (build completa + plid AG + data do kernel + modelo), sem casar so' sufixo. */
 typedef struct {
-    char id[64], build[64], kernel[64], os[32], lock[32];
-    int supported, lock_optional, ghostlock_version;
-} target_t;
+    const char *id, *build, *build_suffix, *os, *kernel, *kernel_build;
+    const char *model_number, *model_name, *model, *lock, *modprobe_path;
+} aoc_target_t;
+
+static const aoc_target_t AOC_TARGETS[] = {
+    { "aoc8309x-15.3.4.2402", "AGG.34E02402A", "34E02402A", "15.3.4.2402",
+      "3.10.108-grsec-rt122", "Thu Jun 25 21:06:41 UTC 2026",
+      "8309X", "43S5195", "AOC 43S5195 / 8309X", "0xc043d240", "0xc03f7f3c" },
+    { "aoc8308x-16.0.4.853", "AGH.04E00853A", "04E00853A", "16.0.4.853",
+      "3.10.108-grsec-rt122", "Sun Oct 25 05:12:40 UTC 2026",
+      "8308X", "32S5195", "AOC 32S5195 / 8308X", "0xc043d240", "0xc03f7f3c" },
+};
+
+static void trim_str(char *s){
+    char *p = s;
+    size_t n;
+    if(!s) return;
+    while(*p && isspace((unsigned char)*p)) p++;
+    if(p != s) memmove(s, p, strlen(p) + 1);
+    n = strlen(s);
+    while(n > 0 && isspace((unsigned char)s[n - 1])) s[--n] = 0;
+}
 
 static void target_load(target_t *t){
     char buf[1024], *p;
     memset(t, 0, sizeof *t);
+    snprintf(t->exploit_method, sizeof t->exploit_method, "ghostlock-u32-write");
     if(read_cmd("cat " TARGET_ENV " 2>/dev/null", buf, sizeof buf) < 0) return;
     for(p = strtok(buf, "\n"); p; p = strtok(NULL, "\n")){
         char *eq = strchr(p, '=');
@@ -563,10 +602,103 @@ static void target_load(target_t *t){
         else if(!strcmp(p, "kernel")) snprintf(t->kernel, sizeof t->kernel, "%s", v);
         else if(!strcmp(p, "os")) snprintf(t->os, sizeof t->os, "%s", v);
         else if(!strcmp(p, "lock")) snprintf(t->lock, sizeof t->lock, "%s", v);
+        else if(!strcmp(p, "grsec_lock") && !t->lock[0]) snprintf(t->lock, sizeof t->lock, "%s", v);
         else if(!strcmp(p, "supported")) t->supported = atoi(v);
         else if(!strcmp(p, "lock_optional")) t->lock_optional = atoi(v);
         else if(!strcmp(p, "ghostlock_version")) t->ghostlock_version = atoi(v);
+        else if(!strcmp(p, "exploit_method") || !strcmp(p, "exploit")) snprintf(t->exploit_method, sizeof t->exploit_method, "%s", v);
+        else if(!strcmp(p, "plid")) snprintf(t->plid, sizeof t->plid, "%s", v);
+        else if(!strcmp(p, "kernel_build")) snprintf(t->kernel_build, sizeof t->kernel_build, "%s", v);
+        else if(!strcmp(p, "model")) snprintf(t->model, sizeof t->model, "%s", v);
     }
+}
+
+/* Deteccao ao vivo AOC 8300X por /etc/build-info + /etc/BUILD_PLID + /proc/version
+ * + pcedit. Retorna 1 quando o aparelho e' um alvo AOC da tabela (preenche *t e
+ * os checks), 2 quando e' familia AOC mas build/modelo desconhecido (fail-closed,
+ * nunca cai no alvo H536X), 0 quando nao e' AOC. */
+static int aoc_live_probe(target_t *t, int *build_ok, int *kernel_ok,
+                          int *model_ok, char *why, size_t whyn){
+    char bi[256] = "", plid[64] = "", ver[512] = "", uname[128] = "", pm[256] = "";
+    char base[128] = "";
+    char *tok1, *tok2, *us;
+    const aoc_target_t *at = NULL;
+    size_t i, nt = sizeof(AOC_TARGETS) / sizeof(AOC_TARGETS[0]);
+    int env_aoc = !strcasecmp(t->exploit_method, "dev-system-spi");
+    if(why && whyn) why[0] = 0;
+    if(build_ok) *build_ok = 0;
+    if(kernel_ok) *kernel_ok = 0;
+    if(model_ok) *model_ok = 0;
+    read_cmd("cat /etc/build-info 2>/dev/null", bi, sizeof bi);
+    read_cmd("cat /etc/BUILD_PLID 2>/dev/null", plid, sizeof plid);
+    read_cmd("head -1 /proc/version 2>/dev/null", ver, sizeof ver);
+    read_cmd("uname -r 2>/dev/null", uname, sizeof uname);
+    trim_str(bi); trim_str(plid); trim_str(ver); trim_str(uname);
+    snprintf(base, sizeof base, "%s", bi);
+    us = strchr(base, '_');
+    if(us) *us = 0;
+    trim_str(base);
+    read_cmd("/bin/pcedit -q rokumodel odmmodel 2>/dev/null", pm, sizeof pm);
+    tok1 = strtok(pm, " \t\r\n");
+    tok2 = tok1 ? strtok(NULL, " \t\r\n") : NULL;
+    if(tok1 && !tok2){
+        /* saida em duas linhas sem token unico? le tudo de novo por seguranca */
+        char pm2[256] = "", *a, *b;
+        read_cmd("/bin/pcedit -q rokumodel odmmodel 2>/dev/null | tr '\r\n' '  '", pm2, sizeof pm2);
+        a = strtok(pm2, " \t"); b = a ? strtok(NULL, " \t") : NULL;
+        if(a && b){ snprintf(pm, sizeof pm, "%s %s", a, b); tok1 = strtok(pm, " \t"); tok2 = tok1 ? strtok(NULL, " \t") : NULL; }
+    }
+    for(i = 0; i < nt; i++){
+        if(!strcmp(base, AOC_TARGETS[i].build)) { at = &AOC_TARGETS[i]; break; }
+    }
+    if(!at && env_aoc){
+        int aoc_env_family = (!strcasecmp(plid, "AG") || !strncmp(base, "AGG.", 4) || !strncmp(base, "AGH.", 4) ||
+                               strstr(ver, "3.10.108-grsec-rt122") != NULL || strstr(uname, "3.10.108-grsec-rt122") != NULL);
+        if(aoc_env_family)
+            for(i = 0; i < nt; i++) if(t->id[0] && !strcmp(t->id, AOC_TARGETS[i].id)) { at = &AOC_TARGETS[i]; break; }
+    }
+    if(!at){
+        int aoc_family = (!strcasecmp(plid, "AG") || !strncmp(base, "AGG.", 4) || !strncmp(base, "AGH.", 4) ||
+                          strstr(ver, "3.10.108-grsec-rt122") != NULL || strstr(uname, "3.10.108-grsec-rt122") != NULL);
+        if(aoc_family){
+            memset(t, 0, sizeof *t);
+            snprintf(t->id, sizeof t->id, "aoc-unknown");
+            snprintf(t->build, sizeof t->build, "%s", base[0] ? base : "?");
+            snprintf(t->os, sizeof t->os, "?");
+            snprintf(t->kernel, sizeof t->kernel, "%s", strstr(ver, "3.10.108") ? "3.10.108-grsec-rt122" : (uname[0] ? uname : "?"));
+            snprintf(t->kernel_build, sizeof t->kernel_build, "%s", ver);
+            snprintf(t->plid, sizeof t->plid, "%s", plid);
+            snprintf(t->exploit_method, sizeof t->exploit_method, "dev-system-spi");
+            snprintf(t->lock, sizeof t->lock, "0xc043d240");
+            t->supported = 0;
+            if(why && whyn) snprintf(why, whyn, "familia AOC 8300X com build/modelo fora de aoc_targets.json (%s)", base[0] ? base : "?");
+            return 2;
+        }
+        return 0;
+    }
+    memset(t, 0, sizeof *t);
+    snprintf(t->id, sizeof t->id, "%s", at->id);
+    snprintf(t->build, sizeof t->build, "%s", at->build);
+    snprintf(t->os, sizeof t->os, "%s", at->os);
+    snprintf(t->kernel, sizeof t->kernel, "%s", at->kernel);
+    snprintf(t->kernel_build, sizeof t->kernel_build, "%s", at->kernel_build);
+    snprintf(t->exploit_method, sizeof t->exploit_method, "dev-system-spi");
+    snprintf(t->plid, sizeof t->plid, "AG");
+    snprintf(t->model, sizeof t->model, "%s", at->model);
+    snprintf(t->lock, sizeof t->lock, "%s", at->lock);
+    t->supported = 1;
+    t->lock_optional = 0;
+    t->ghostlock_version = 0;
+    if(build_ok) *build_ok = (!strcmp(base, at->build) && !strcasecmp(plid, "AG"));
+    if(kernel_ok) *kernel_ok = (strstr(ver, at->kernel) != NULL && strstr(ver, at->kernel_build) != NULL);
+    if(model_ok) *model_ok = (tok1 && tok2 && !strcasecmp(tok1, at->model_number) && !strcasecmp(tok2, at->model_name));
+    if(why && whyn){
+        if(!*build_ok || !*kernel_ok || !*model_ok)
+            snprintf(why, whyn, "AOC %s: build_ok=%d kernel_ok=%d model_ok=%d (build=%s plid=%s modelo=%s/%s)",
+                     at->id, *build_ok, *kernel_ok, *model_ok, base[0] ? base : "?", plid[0] ? plid : "?",
+                     tok1 ? tok1 : "?", tok2 ? tok2 : "?");
+    }
+    return 1;
 }
 
 /* O build-info da TV pode ter prefixo diferente (DDG vs G1G); compara o
@@ -617,6 +749,16 @@ static void api_superroot_target(int c, const char *path){
     char tmp[512], *parts[5] = {0}, *p;
     int n = 0;
     FILE *f;
+    {
+        target_t pt;
+        int a_b = 0, a_k = 0, a_m = 0;
+        char a_why[192] = "";
+        target_load(&pt);
+        if(aoc_live_probe(&pt, &a_b, &a_k, &a_m, a_why, sizeof a_why) != 0){
+            send_json(c, "{\"ok\":false,\"msg\":\"AOC 8300X usa dev-system-spi; target.env H536X/GhostLock nao se aplica\"}");
+            return;
+        }
+    }
     snprintf(tmp, sizeof tmp, "%s", path);
     p = tmp;
     parts[n++] = p;
@@ -660,44 +802,88 @@ static int sr_pids(void){
     return atoi(b);
 }
 
-static void sr_status_fields(char *body, size_t n){
+static void sr_status_fields(char *body, size_t n, int *ok_out, char *msg_out, size_t msg_n){
     char ft[32] = "", lk[32] = "", p1[64] = "";
     target_t t;
-    int build_ok, kern_ok, ver_ok;
+    int build_ok = 0, kern_ok = 0, model_ok = 1, ver_ok = 0;
+    int aoc = 0, supported = 0, match = 0, ok = 0, live;
+    char why[192] = "";
     sr_get("chroot_findtask", ft, sizeof ft);
     sr_get("grsec_lock", lk, sizeof lk);
     read_cmd("cat /proc/1/comm 2>/dev/null", p1, sizeof p1);
     target_load(&t);
-    build_ok = target_build_ok(&t);
-    kern_ok = target_kernel_ok(&t);
-    ver_ok = target_version_ok(&t);
+    live = aoc_live_probe(&t, &build_ok, &kern_ok, &model_ok, why, sizeof why);
+    if(live){
+        aoc = 1;
+        ver_ok = (live == 1);
+        supported = (live == 1 && t.supported == 1);
+        match = (live == 1 && build_ok && kern_ok && model_ok);
+    } else {
+        build_ok = target_build_ok(&t);
+        kern_ok = target_kernel_ok(&t);
+        ver_ok = target_version_ok(&t);
+        supported = (t.supported == 1 && ver_ok);
+        match = (build_ok && kern_ok);
+    }
+    ok = supported && match;
     int pids = sr_pids();
-    int active = !strcmp(ft, "0");
-    char ep1[128]; jstr(ep1, sizeof ep1, p1);
-    char eid[160], elock[80]; jstr(eid, sizeof eid, t.id); jstr(elock, sizeof elock, t.lock);
+    int active = !strcmp(ft, "0") && !strcmp(lk, "0");
+    char ep1[128], eid[160], elock[80], emeth[128], emot[400], eplid[64], ekb[160], emodel[300], ewhy[400];
+    jstr(ep1, sizeof ep1, p1);
+    jstr(eid, sizeof eid, t.id);
+    jstr(elock, sizeof elock, t.lock);
+    jstr(emeth, sizeof emeth, t.exploit_method[0] ? t.exploit_method : "ghostlock-u32-write");
+    jstr(emot, sizeof emot, t.model);
+    jstr(eplid, sizeof eplid, t.plid);
+    jstr(ekb, sizeof ekb, t.kernel_build);
+    jstr(emodel, sizeof emodel, t.model);
+    jstr(ewhy, sizeof ewhy, why);
+    (void)emodel;
     snprintf(body, n,
         "\"active\":%s,\"findtask\":%s,\"lock\":%s,\"pids\":%d,\"pid1\":\"%s\","
         "\"binary\":%s,\"path\":\"" SRPATCH "\","
         "\"target\":\"%s\",\"supported\":%s,\"build_ok\":%s,\"kernel_ok\":%s,"
-        "\"match\":%s,\"lock_addr\":\"%s\",\"lock_optional\":%s",
+        "\"match\":%s,\"lock_addr\":\"%s\",\"lock_optional\":%s,"
+        "\"exploit_method\":\"%s\",\"method\":\"%s\",\"ghostlock\":%s,"
+        "\"model_ok\":%s,\"model\":\"%s\",\"plid\":\"%s\",\"kernel_build\":\"%s\"",
         active ? "true" : "false",
         ft[0] ? ft : "null",
         lk[0] ? lk : "null",
         pids, ep1,
         access(SRPATCH, X_OK) == 0 ? "true" : "false",
         eid,
-        (t.supported == 1 && ver_ok) ? "true" : "false",
+        supported ? "true" : "false",
         build_ok ? "true" : "false",
         kern_ok ? "true" : "false",
-        (build_ok && kern_ok) ? "true" : "false",
+        match ? "true" : "false",
         elock,
-        t.lock_optional ? "true" : "false");
+        t.lock_optional ? "true" : "false",
+        emeth, emeth,
+        aoc ? "false" : "true",
+        model_ok ? "true" : "false",
+        emot, eplid, ekb);
+    if(ok_out) *ok_out = ok;
+    if(msg_out && msg_n){
+        if(aoc){
+            if(ok) snprintf(msg_out, msg_n, "AOC 8300X dev-system-spi: superroot via sysctl; GhostLock/srpatch nao aplicavel");
+            else if(live == 2) snprintf(msg_out, msg_n, "%s", why[0] ? why : "AOC desconhecido (fora de aoc_targets.json)");
+            else snprintf(msg_out, msg_n, "gate AOC falhou: %s", why[0] ? why : "build/kernel/modelo");
+        } else {
+            if(ok) snprintf(msg_out, msg_n, "superroot GhostLock: alvo confere (build/kernel)");
+            else if(!supported) snprintf(msg_out, msg_n, "kernel alvo sem superroot ou ghostlock_version invalida");
+            else snprintf(msg_out, msg_n, "build/kernel nao conferem com o alvo");
+        }
+        (void)ewhy;
+    }
 }
 
 static void api_superroot(int c){
-    char st[1024], body[1280];
-    sr_status_fields(st, sizeof st);
-    snprintf(body, sizeof body, "{\"ok\":true,%s}", st);
+    char st[1400], body[1700], msg[320], emsg[700];
+    int ok = 0;
+    sr_status_fields(st, sizeof st, &ok, msg, sizeof msg);
+    jstr(emsg, sizeof emsg, msg);
+    snprintf(body, sizeof body, "{\"ok\":%s,\"msg\":\"%s\",%s}",
+             ok ? "true" : "false", emsg, st);
     send_json(c, body);
 }
 
@@ -720,28 +906,43 @@ static void api_superroot_action(int c, const char *sub, const char *lockaddr){
     const char *mode = "?";
 
     target_load(&t);
+    {
+        target_t apt = t;
+        int ab = 0, ak = 0, am = 0;
+        char awhy[192] = "";
+        if(aoc_live_probe(&apt, &ab, &ak, &am, awhy, sizeof awhy) != 0){
+            char st[1400], body[1800], msg[320], emsg[700];
+            int iok = 0;
+            sr_status_fields(st, sizeof st, &iok, msg, sizeof msg);
+            jstr(emsg, sizeof emsg, "AOC 8300X usa dev-system-spi (/dev/system; superroot via sysctl no after_root); GhostLock/srpatch nao se aplica");
+            snprintf(body, sizeof body,
+                "{\"ok\":false,\"mode\":\"blocked\",\"msg\":\"%s\",%s}", emsg, st);
+            send_json(c, body);
+            return;
+        }
+    }
     if(!strncmp(sub, "apply", 5)){
-        char st0[1024], body0[1400];
+        char st0[1400], body0[1800];
         if(!t.supported || !target_version_ok(&t)){
-            sr_status_fields(st0, sizeof st0);
+            sr_status_fields(st0, sizeof st0, NULL, NULL, 0);
             snprintf(body0, sizeof body0,
                 "{\"ok\":false,\"mode\":\"blocked\",\"msg\":\"kernel alvo sem superroot ou ghostlock_version invalida (nao portado)\",%s}", st0);
             send_json(c, body0); return;
         }
         if(!target_build_ok(&t) || !target_kernel_ok(&t)){
-            sr_status_fields(st0, sizeof st0);
+            sr_status_fields(st0, sizeof st0, NULL, NULL, 0);
             snprintf(body0, sizeof body0,
                 "{\"ok\":false,\"mode\":\"blocked\",\"msg\":\"build/kernel nao confere com o alvo\",%s}", st0);
             send_json(c, body0); return;
         }
         if(!strcmp(sub, "apply/lock") && !t.lock[0]){
-            sr_status_fields(st0, sizeof st0);
+            sr_status_fields(st0, sizeof st0, NULL, NULL, 0);
             snprintf(body0, sizeof body0,
                 "{\"ok\":false,\"mode\":\"blocked\",\"msg\":\"alvo sem endereco de lock; use por corridas\",%s}", st0);
             send_json(c, body0); return;
         }
         if(!strcmp(sub, "apply/lock") && t.lock[0] && strcasecmp(lockaddr, t.lock)){
-            sr_status_fields(st0, sizeof st0);
+            sr_status_fields(st0, sizeof st0, NULL, NULL, 0);
             snprintf(body0, sizeof body0,
                 "{\"ok\":false,\"mode\":\"blocked\",\"msg\":\"endereco de lock diferente do alvo\",%s}", st0);
             send_json(c, body0); return;
@@ -749,8 +950,8 @@ static void api_superroot_action(int c, const char *sub, const char *lockaddr){
     }
 
     if(access(SRPATCH, X_OK) != 0){
-        char st[1200], body[1500];
-        sr_status_fields(st, sizeof st);
+        char st[1400], body[1800];
+        sr_status_fields(st, sizeof st, NULL, NULL, 0);
         snprintf(body, sizeof body,
             "{\"ok\":false,\"mode\":\"none\",\"msg\":\"" SRPATCH " ausente ou sem +x\",%s}", st);
         send_json(c, body);
@@ -811,14 +1012,14 @@ static void api_superroot_action(int c, const char *sub, const char *lockaddr){
         (void)sr_set("grsec_lock", 1);
         (void)sr_set("chroot_caps", 1);   /* caps por ultimo: bloqueia os echos seguintes */
     } else {
-        char st[1200], body[1500];
-        sr_status_fields(st, sizeof st);
+        char st[1400], body[1800];
+        sr_status_fields(st, sizeof st, NULL, NULL, 0);
         snprintf(body, sizeof body, "{\"ok\":false,\"mode\":\"unknown\",%s}", st);
         send_json(c, body);
         return;
     }
 
-    char st[1200], body[1900], elog[1100];
+    char st[1400], body[2100], elog[1100];
     if(!strncmp(sub, "apply", 5)){
         char ft[32] = "";
         sr_get("chroot_findtask", ft, sizeof ft);
@@ -827,7 +1028,7 @@ static void api_superroot_action(int c, const char *sub, const char *lockaddr){
             strncat(log, "verificacao: findtask!=0 (offsets?)", sizeof log - strlen(log) - 1);
         }
     }
-    sr_status_fields(st, sizeof st);
+    sr_status_fields(st, sizeof st, NULL, NULL, 0);
     jstr(elog, sizeof elog, log);
     snprintf(body, sizeof body, "{\"ok\":%s,\"mode\":\"%s\",\"msg\":\"%s\",%s}",
         ok ? "true" : "false", mode, elog, st);
@@ -1749,6 +1950,9 @@ static void api_sysinfo(int c){
     int ndns, i, mt, mf, tt, tf, nt, nf, has_temp, findtask, lockv, superroot;
     double temp_c = 0.0;
     size_t d = 0;
+    target_t pt;
+    int pb = 0, pk = 0, pm = 0;
+    char pwhy[192] = "";
 
     sys_firmware(fw, sizeof fw, model, sizeof model);
     meminfo_kb(&mt, &mf);
@@ -1761,6 +1965,8 @@ static void api_sysinfo(int c){
     (void)sr_get("grsec_lock", lk, sizeof lk);
     findtask = ft[0] ? atoi(ft) : -1;
     lockv = lk[0] ? atoi(lk) : -1;
+    target_load(&pt);
+    (void)aoc_live_probe(&pt, &pb, &pk, &pm, pwhy, sizeof pwhy);
     superroot = ft[0] && lk[0] && !strcmp(ft, "0") && !strcmp(lk, "0");
 
     dnsjson[0] = 0;
@@ -1778,16 +1984,20 @@ static void api_sysinfo(int c){
     jstr(efw, sizeof efw, fw);
     jstr(emd, sizeof emd, model);
 
+    char etgt[160], emeth[128];
+    jstr(etgt, sizeof etgt, pt.id);
+    jstr(emeth, sizeof emeth, pt.exploit_method[0] ? pt.exploit_method : "ghostlock-u32-write");
     snprintf(body, sizeof body,
         "{\"ok\":true,\"ts\":%ld,\"uptime\":%ld,\"firmware\":\"%s\",\"model\":\"%s\","
         "\"app_pid\":%d,\"mem_total_kb\":%d,\"mem_free_kb\":%d,"
         "\"tmp_total_kb\":%d,\"tmp_free_kb\":%d,\"nvram_total_kb\":%d,\"nvram_free_kb\":%d,"
         "\"temp_c\":%s,\"root\":%s,\"superroot\":%s,\"findtask\":%d,\"lock\":%d,"
+        "\"target\":\"%s\",\"exploit_method\":\"%s\","
         "\"dns\":[%s],\"update_blocked\":%s,\"tweaks_installed\":%d}",
         (long)time(NULL), atol(up), efw, emd,
         find_app_pid(), mt, mf, tt, tf, nt, nf,
         temp, getuid() == 0 ? "true" : "false", superroot ? "true" : "false",
-        findtask, lockv, dnsjson,
+        findtask, lockv, etgt, emeth, dnsjson,
         update_blocked() ? "true" : "false", tweaks_count());
     send_json(c, body);
 }

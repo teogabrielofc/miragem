@@ -167,6 +167,7 @@ sub init()
     if targetCount(m.bsTargets) = 0 then m.bsTargets = loadTargetsFile("pkg:/bin/targets.json")
     m.kernelTargets = loadTargetsFile("pkg:/bin/kernels.json")
     if targetCount(m.kernelTargets) = 0 then m.kernelTargets = loadTargetsFile("pkg:/kernels.json")
+    m.aocTargets = loadTargetsFile("pkg:/data/aoc8300x/aoc_targets.json")
     m.installer = newInstallerState()
     m.rootCheckPending = false
     m.ecpPending = false
@@ -2287,7 +2288,10 @@ sub renderHomeTiles()
             sv2 = T("on")
             col2 = "0x2F7D5BFF"
         end if
-        addTile(tg, 1, T("tile_superroot"), sv2, "findtask=" + Str(getInt(m.sysinfo, "findtask")).Trim() + " · lock=" + Str(getInt(m.sysinfo, "lock")).Trim(), col2)
+        srmeth = getStr(m.sysinfo, "exploit_method")
+        srsub = "findtask=" + Str(getInt(m.sysinfo, "findtask")).Trim() + " · lock=" + Str(getInt(m.sysinfo, "lock")).Trim()
+        if srmeth = "dev-system-spi" then srsub = srsub + " · AOC sysctl"
+        addTile(tg, 1, T("tile_superroot"), sv2, srsub, col2)
     else
         addTile(tg, 1, T("tile_superroot"), "—", hostOf(m.manager), "0x9A8FA3FF")
     end if
@@ -2666,6 +2670,8 @@ sub renderSystem()
         if not jsonFlag(si, "root") then rtxt = "root nao"
         stxt = "superroot nao"
         if jsonFlag(si, "superroot") then stxt = "superroot sim"
+        mth = getStr(si, "exploit_method")
+        if mth <> "" then stxt = stxt + " (" + mth + ")"
         m.rows.Push(mkRow(T("sys_info_root"), rtxt + " · " + stxt + " · findtask=" + Str(getInt(si, "findtask")).Trim() + " · lock=" + Str(getInt(si, "lock")).Trim(), "", "", invalid, "0x2F7D5BFF"))
         dnsTxt = ""
         if si.dns <> invalid then
@@ -3531,7 +3537,8 @@ function newInstallerState() as Object
         discoveryDrain2: invalid,
         disc: invalid,
         discOk: false,
-        discSummary: ""
+        discSummary: "",
+        aocTarget: invalid
     }
 end function
 
@@ -5376,7 +5383,7 @@ function legacyPayloadCmd() as String
 end function
 
 function verifyKernelCmd() as String
-    return bridgePrefix() + "{ echo ID=$(id 2>&1); echo UNAME=$(uname -a 2>&1); echo PLID=$(cat /etc/BUILD_PLID 2>/dev/null); echo BUILD=$(cat /etc/build-info 2>/dev/null); echo VERSION=$(head -n 1 /proc/version 2>/dev/null); echo MAPS; cat /proc/$PPID/maps 2>&1 | head -n 40; } > $d/kernel.txt 2>&1"
+    return bridgePrefix() + "{ echo ID=$(id 2>&1); echo UNAME=$(uname -a 2>&1); echo PLID=$(cat /etc/BUILD_PLID 2>/dev/null); echo BUILD=$(cat /etc/build-info 2>/dev/null); echo VERSION=$(head -n 1 /proc/version 2>/dev/null); echo PCEDIT=$(/bin/pcedit -q rokumodel odmmodel 2>/dev/null | tr '\n' ' '); echo MAPS; cat /proc/$PPID/maps 2>&1 | head -n 40; } > $d/kernel.txt 2>&1"
 end function
 
 function ghostLaunchCmd() as String
@@ -5501,6 +5508,104 @@ sub restoreGot(keepFake as Boolean)
     end if
 end sub
 
+function findAocParseJsonTarget(kernelText as String, info as Object) as Object
+    if m.aocTargets = invalid or m.aocTargets.Count() = 0 then return invalid
+    ktxt = "" + kernelText
+    ver = kvLine(ktxt, "VERSION")
+    uname = kvLine(ktxt, "UNAME")
+    buildline = TrimStr(kvLine(ktxt, "BUILD"))
+    plid = UCase(TrimStr(kvLine(ktxt, "PLID")))
+    pced = kvLine(ktxt, "PCEDIT")
+    toks = modelTokenList(pced)
+    mn = ""
+    md = ""
+    if toks.Count() >= 2 then
+        mn = UCase(TrimStr(toks[0]))
+        md = UCase(TrimStr(toks[1]))
+    end if
+    if mn = "" then mn = UCase(TrimStr("" + info.modelNumber))
+    if md = "" then md = UCase(TrimStr("" + info.modelName))
+    for each at in m.aocTargets
+        okAt = (type(at) = "roAssociativeArray" and getStr(at, "exploit_method") = "dev-system-spi")
+        if okAt then
+            tid = getStr(at, "id")
+            tb = getStr(at, "build")
+            tk = getStr(at, "kernel")
+            tkb = getStr(at, "kernel_build")
+            tnums = targetModelNumbers(at)
+            tnames = targetModelNames(at)
+            okAt = (tb <> "" and tk <> "" and tkb <> "" and tnums.Count() > 0 and tnames.Count() > 0)
+            if okAt then okAt = (plid = "AG")
+            if okAt then okAt = (UCase(TrimStr(buildline)) = UCase(tb) or Left(UCase(TrimStr(buildline)), Len(tb) + 1) = UCase(tb) + "_")
+            if okAt then okAt = (Instr(1, ver, tk) > 0 and Instr(1, ver, tkb) > 0)
+            if okAt then okAt = (Instr(1, LCase(uname), "arm") > 0)
+            if okAt then okAt = (mn = UCase(TrimStr(tnums[0])) and md = UCase(TrimStr(tnames[0])))
+            if okAt then
+                print "MIRAGEM: AOC 8300X target MATCH "; tid; " build="; tb; " model="; mn; "/"; md
+                return at
+            end if
+        end if
+    end for
+    if Instr(1, ktxt, "3.10.108-grsec-rt122") > 0 or plid = "AG" then
+        print "MIRAGEM: AOC 8300X target MISMATCH build='"; buildline; "' plid='"; plid; "' model='"; mn; "/"; md; "'"
+    end if
+    return invalid
+end function
+
+function aocTargetEnvText(kt as Object) as String
+    if kt = invalid then return ""
+    if getStr(kt, "exploit_method") <> "dev-system-spi" then return ""
+    offs = kt["offsets"]
+    if offs = invalid then return ""
+    mp = fieldStr(offs, "modprobe_path")
+    gl = fieldStr(offs, "grsec_lock")
+    if mp = "" or gl = "" then return ""
+    lines = []
+    lines.Push("format=1")
+    lines.Push("id=" + getStr(kt, "id"))
+    lines.Push("exploit_method=dev-system-spi")
+    lines.Push("exploit=dev-system-spi")
+    lines.Push("experimental=1")
+    lines.Push("hidden=1")
+    lines.Push("unofficial=1")
+    lines.Push("hardware_validated_by_miragem=0")
+    lines.Push("model=" + getStr(kt, "model"))
+    lines.Push("model_ids=" + targetModelIdsCsv(kt))
+    lines.Push("model_numbers=" + modelListCsv(targetModelNumbers(kt)))
+    lines.Push("model_names=" + modelListCsv(targetModelNames(kt)))
+    lines.Push("os=" + getStr(kt, "os"))
+    lines.Push("build=" + getStr(kt, "build"))
+    lines.Push("build_suffix=" + getStr(kt, "build_suffix"))
+    pl = getStr(kt, "plid")
+    if pl = "" then pl = "AG"
+    lines.Push("plid=" + pl)
+    lines.Push("kernel=" + getStr(kt, "kernel"))
+    lines.Push("kernel_build=" + getStr(kt, "kernel_build"))
+    lines.Push("arch=" + getStr(kt, "arch"))
+    lines.Push("supported=1")
+    lines.Push("lock_optional=0")
+    lines.Push("superroot=sysctl")
+    lines.Push("lock=" + gl)
+    lines.Push("grsec_lock=" + gl)
+    lines.Push("modprobe_path=" + mp)
+    lines.Push("apply=chroot_caps,chroot_deny_mount,chroot_deny_sysctl,chroot_deny_chmod,chroot_deny_chroot,chroot_deny_mknod,chroot_deny_unix,chroot_deny_shmat,chroot_enforce_chdir,chroot_restrict_nice,chroot_findtask,chroot_deny_bad_rename")
+    out = ""
+    for each ln in lines
+        out = out + ln + Chr(10)
+    end for
+    return out
+end function
+
+function writeAocTargetFiles(kt as Object) as Boolean
+    env = aocTargetEnvText(kt)
+    if env = "" then return false
+    ok1 = WriteAsciiFile("tmp:/target.env", env)
+    jk = FormatJson(kt)
+    if jk = invalid then jk = "{}"
+    ok2 = WriteAsciiFile("tmp:/target.json", jk + Chr(10))
+    return ok1 and ok2
+end function
+
 sub startFallback(reason as String)
     m.installer.stage = "fallback"
     m.installer.fallbackMsg = reason
@@ -5516,6 +5621,11 @@ sub startFallback(reason as String)
     if ktxtAoc = invalid then ktxtAoc = ""
     if Instr(1, ktxtAoc, "3.10.108-grsec-rt122") > 0 and (Instr(1, ktxtAoc, "AGG.34E02402A") > 0 or Instr(1, ktxtAoc, "AGH.04E00853A") > 0) then
         instLogLine("AOC 8300X (8308X/32S5195 ou 8309X/43S5195): experimental/nao validado pelo Miragem; metodo dev-system-spi (/dev/system), SEM GhostLock/gx_bind_soft. Passo a passo manual: docs/AOC-8300X-3.10.108.md; assets no app em pkg:/data/aoc8300x/ (enviar via u501sh 2223).")
+        if m.installer.aocTarget <> invalid then
+            instLogLine("Alvo AOC detectado: " + getStr(m.installer.aocTarget, "id") + " (build " + getStr(m.installer.aocTarget, "build") + "); target.env/target.json AOC instalados em /tmp/appx; superroot via sysctl no after_root (sem srpatch/GhostLock).")
+        else
+            instLogLine("AOC 8300X sem match exato em pkg:/data/aoc8300x/aoc_targets.json; nenhum target.env AOC foi instalado.")
+        end if
     end if
     renderInstallerView()
     updateFocusVisual()
@@ -5602,12 +5712,33 @@ sub startParseJsonInstall()
     kt = findKernelTarget(ktxt, info2)
     if m.debugForceKernelUnsupported then kt = invalid
     if kt = invalid then
+        aocTgt = findAocParseJsonTarget(ktxt, info2)
+        m.installer.aocTarget = aocTgt
         ucmd = startU501Cmd()
         applySysGot()
         runValCmd(ucmd)
+        restoreGot(true)
+        if aocTgt <> invalid then
+            if writeAocTargetFiles(aocTgt) then
+                tcmdA = installTargetFilesCmd()
+                applySysGot()
+                runValCmd(tcmdA)
+                restoreGot(true)
+                alog = ReadAsciiFile("tmp:/targetenv.log")
+                if alog <> invalid and Instr(1, alog, "TARGET_ENV_OK") > 0 then
+                    print "MIRAGEM: AOC target.env instalado "; getStr(aocTgt, "id")
+                else
+                    instLogLine("Aviso: falha ao instalar target.env AOC em /tmp/appx; after_root detecta o alvo pelo build/kernel/modelo.")
+                end if
+            else
+                instLogLine("Aviso: falha ao gerar target.env AOC; after_root detecta o alvo pelo build/kernel/modelo.")
+            end if
+        end if
         restoreGot(false)
         modelCompatAny = deviceModelMatchesAny(info2, m.kernelTargets)
-        if not modelCompatAny then
+        if aocTgt <> invalid then
+            startFallback("AOC 8300X " + getStr(aocTgt, "id") + " (kernel 3.10.108): GhostLock/gx_bind_soft NAO executado; root manual via aocroot/dev-system-spi.")
+        else if not modelCompatAny then
             startFallback("modelo especifico nao validado/ambiguo (" + deviceModelText(info2) + "); talvez compativel, mas alvo H536X/offsets estaticos bloqueados (H000X sozinho nao valida); coleta segura uid501 (uname/kernel/build) e GhostLock NAO executado.")
         else
             startFallback("kernel/build desconhecido em kernels.json; GhostLock NAO executado.")

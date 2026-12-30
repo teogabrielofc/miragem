@@ -166,3 +166,39 @@ test('AOC 8300X: app ZIP local (quando presente) empacota assets/binarios em dat
   assert.ok(brs.includes('&hF00004'));
   assert.ok(brs.includes('AOC 8300X'));
 });
+
+test('AOC 8300X: after_root/manager/API nao usam GhostLock e sao truthful no AOC', () => {
+  const after = read('tools/roku_after_root.sh');
+  assert.equal(read('apps/miragem-roku/bin/after_root.sh'), after, 'bin/after_root.sh sincronizado com tools');
+  for (const s of [
+    'aoc_targets.json', '/etc/build-info', '/etc/BUILD_PLID', 'pcedit -q rokumodel odmmodel',
+    'exploit_method=dev-system-spi', 'SROOT_AOC', 'GhostLock/srpatch NAO aplicavel',
+    'APPS reapply skip helpers ausentes',
+  ]) assert.ok(after.includes(s), 'after_root contem ' + s);
+  // ramo AOC nao executa srpatch/sroot_tool H536X
+  const aocBranch = after.slice(after.indexOf('if [ "$TARGET_KIND" = "aoc" ]'), after.indexOf('elif [ "$TARGET_KIND" = "aoc_fail" ]'));
+  assert.ok(aocBranch.length > 100);
+  assert.equal(aocBranch.includes('"$APPX/srpatch"'), false, 'ramo AOC nao chama srpatch');
+  assert.equal(aocBranch.includes('"$APPX/sroot_tool"'), false, 'ramo AOC nao chama sroot_tool H536X');
+  // sroot_tool trata tunable ausente (chroot_deny_bad_rename em 3.10) como SKIP nao fatal
+  const sroot = read('exploit/parsejson/sroot_tool.c');
+  assert.match(sroot, /errno == ENOENT/);
+  assert.match(sroot, /SKIP %-24s/);
+  // manager API: deteccao ao vivo AOC, campos truthy e bloqueio GhostLock
+  const mg = read('tools/miragemd.c');
+  for (const s of ['aoc_live_probe', 'AOC_TARGETS', 'dev-system-spi', 'ghostlock', 'AOC 8300X usa dev-system-spi', '\\"exploit_method\\":\\"%s\\"', '\\"lock_addr\\":\\"%s\\"']) {
+    assert.ok(mg.includes(s), 'miragemd.c contem ' + s);
+  }
+  assert.ok(mg.includes('AOC 8300X usa dev-system-spi (/dev/system; superroot via sysctl no after_root); GhostLock/srpatch nao se aplica'));
+  const mh = read('app/manager.html');
+  assert.ok(mh.includes('sr_aoc_note') && mh.includes('isAoc') && mh.includes('ghostOk'));
+  // BRS: carrega aoc_targets.json, instala target.env AOC no fallback e nunca GhostLock
+  const brs = read('apps/miragem-roku/components/MiragemScene.brs');
+  for (const s of ['pkg:/data/aoc8300x/aoc_targets.json', 'findAocParseJsonTarget', 'aocTargetEnvText', 'writeAocTargetFiles', 'PCEDIT=']) {
+    assert.ok(brs.includes(s), 'BRS contem ' + s);
+  }
+  // docs registram evidencia de hardware do proprietario e helpers privados
+  const doc = read('docs/AOC-8300X-3.10.108.md');
+  assert.match(doc, /Evidência de hardware do proprietário \(2026-12-30\)/);
+  assert.match(doc, /APPS reapply skip helpers ausentes/);
+});

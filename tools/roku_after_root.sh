@@ -3,7 +3,8 @@
 # depois do ParseJSON UAF -> GhostLock, sem depender do PC.
 #
 # 1. staging do gerenciador/SSH a partir de /tmp/appx (copia do pkg do app);
-# 2. superroot: srpatch step grsec_lock --no-prim --allow-lock (1 corrida GhostLock; sysctl+primitiva) + sroot_tool;
+# 2. superroot: H536X/GhostLock usa srpatch + sroot_tool; AOC 8300X e' detectado
+#    por build-info/PLID/kernel/modelo (nunca H536X), usa only sysctl (sem srpatch);
 # 3. sobe miragemd (8090) e Dropbear SSH (22); rootagent ja sobe o bindsh 2222;
 # 4. grava /tmp/appx/after.log e /tmp/appx/install.done para o app acompanhar
 #    somente se o superroot confirmar findtask=0 E grsec_lock=0 (e flags base 0).
@@ -40,9 +41,165 @@ finish() {
 }
 trap finish EXIT
 
+# --- alvo AOC 8300X (dev-system-spi, SEM GhostLock) --------------------------
+# Detecta pelo build-info/BUILD_PLID/kernel/modelo reais (pcedit), confere
+# contra aoc_targets.json quando presente e grava target.env AOC em
+# /tmp/appx + /tmp/miragem. Em AOC nunca usa H536X/GhostLock/srpatch.
+TARGET_KIND="ghost"
+AOC_ID=""; AOC_BUILD=""; AOC_BUILD_SUFFIX=""; AOC_OS=""; AOC_MODEL=""
+AOC_MODEL_NUM=""; AOC_MODEL_NAME=""; AOC_KERNEL="3.10.108-grsec-rt122"
+AOC_KERNEL_BUILD=""; AOC_MODPROBE="0xc03f7f3c"; AOC_LOCK="0xc043d240"
+AOC_WHY=""; AOC_JSON=""
+AOC_APPLY_FLAGS="chroot_caps chroot_deny_mount chroot_deny_sysctl chroot_deny_chmod chroot_deny_chroot chroot_deny_mknod chroot_deny_unix chroot_deny_shmat chroot_enforce_chdir chroot_restrict_nice chroot_findtask chroot_deny_bad_rename"
+
+aoc_find_json() {
+    AOC_JSON=""
+    for _j in ${AOC_TARGETS_JSON:-} /tmp/appx/aoc_targets.json /tmp/miragem/aoc_targets.json /nvram/miragem/aoc_targets.json /nvram/miragem/rootpersist/appx/aoc_targets.json; do
+        [ -n "$_j" ] && [ -r "$_j" ] && { AOC_JSON="$_j"; break; }
+    done
+}
+
+aoc_check_json() {
+    _jc="$1"
+    [ -n "$_jc" ] && [ -r "$_jc" ] || return 0
+    _chunk=$(awk -v id="$AOC_ID" '
+        /"id"[[:space:]]*:/ {
+            if (index($0, "\"" id "\"")) inb=1; else inb=0
+        }
+        inb { print }
+    ' "$_jc" 2>/dev/null)
+    if [ -z "$_chunk" ]; then
+        AOC_WHY="${AOC_WHY:+$AOC_WHY; }id $AOC_ID ausente em aoc_targets.json"
+        return 0
+    fi
+    for _v in "$AOC_BUILD" "$AOC_MODEL_NUM" "$AOC_MODEL_NAME" "$AOC_KERNEL" "$AOC_KERNEL_BUILD" "$AOC_MODPROBE" "$AOC_LOCK"; do
+        printf '%s' "$_chunk" | grep -Fq "$_v" || AOC_WHY="${AOC_WHY:+$AOC_WHY; }aoc_targets.json nao contem '$_v' para $AOC_ID"
+    done
+}
+
+aoc_try_detect() {
+    _bi=$(cat /etc/build-info 2>/dev/null | tr -d '\r\n')
+    _plid=$(cat /etc/BUILD_PLID 2>/dev/null | tr -d '\r\n ')
+    _ver=$(cat /proc/version 2>/dev/null | tr -d '\r\n')
+    _uname=$(uname -r 2>/dev/null)
+    _base=${_bi%%_@*}
+    _base=${_base%%_*}
+    case "$_base" in
+        AGG.34E02402A)
+            AOC_ID="aoc8309x-15.3.4.2402"; AOC_BUILD="AGG.34E02402A"; AOC_BUILD_SUFFIX="34E02402A"
+            AOC_OS="15.3.4.2402"; AOC_MODEL="AOC 43S5195 / 8309X"; AOC_MODEL_NUM="8309X"; AOC_MODEL_NAME="43S5195"
+            AOC_KERNEL_BUILD="Thu Jun 25 21:06:41 UTC 2026" ;;
+        AGH.04E00853A)
+            AOC_ID="aoc8308x-16.0.4.853"; AOC_BUILD="AGH.04E00853A"; AOC_BUILD_SUFFIX="04E00853A"
+            AOC_OS="16.0.4.853"; AOC_MODEL="AOC 32S5195 / 8308X"; AOC_MODEL_NUM="8308X"; AOC_MODEL_NAME="32S5195"
+            AOC_KERNEL_BUILD="Sun Oct 25 05:12:40 UTC 2026" ;;
+        *)
+            _fam=0
+            [ "$_plid" = "AG" ] && _fam=1
+            case "$_base" in AGG.*|AGH.*) _fam=1 ;; esac
+            case "$_ver$_uname" in *3.10.108-grsec-rt122*) _fam=1 ;; esac
+            if [ "$_fam" = "1" ]; then
+                AOC_KIND="aoc_fail"
+                AOC_ID="aoc-unknown"
+                AOC_BUILD="${_base:-?}"
+                AOC_OS="?"
+                AOC_MODEL="AOC desconhecido"
+                AOC_MODEL_NUM="?"; AOC_MODEL_NAME="?"
+                AOC_WHY="build AOC desconhecida '${_base:-?}' (modelo=${_plid:-?})"
+                return 0
+            fi
+            return 1 ;;
+    esac
+    AOC_KIND="aoc"
+    AOC_WHY=""
+    _models=$(pcedit -q rokumodel odmmodel 2>/dev/null)
+    set -- $_models
+    _mn="${1:-}"; _md="${2:-}"
+    if [ "$_plid" != "AG" ]; then
+        AOC_WHY="PLID='${_plid:-?}' (esperado AG)"
+    fi
+    case "$_ver" in
+        *"$AOC_KERNEL"*"$AOC_KERNEL_BUILD"*) : ;;
+        *) AOC_WHY="${AOC_WHY:+$AOC_WHY; }kernel/data divergente (esperado $AOC_KERNEL + $AOC_KERNEL_BUILD)" ;;
+    esac
+    if [ "$_mn" != "$AOC_MODEL_NUM" ] || [ "$_md" != "$AOC_MODEL_NAME" ]; then
+        AOC_WHY="${AOC_WHY:+$AOC_WHY; }modelo ${_mn:-?}/${_md:-?} != $AOC_MODEL_NUM/$AOC_MODEL_NAME"
+    fi
+    aoc_find_json
+    aoc_check_json "$AOC_JSON"
+    if [ -n "$AOC_WHY" ]; then
+        AOC_KIND="aoc_fail"
+        return 0
+    fi
+    return 0
+}
+
+aoc_write_target_env() {
+    mkdir -p "$APPX" /tmp/miragem 2>/dev/null || true
+    _sup="0"
+    [ "$AOC_KIND" = "aoc" ] && _sup="1"
+    _apply=""
+    for _f in $AOC_APPLY_FLAGS; do
+        _apply="${_apply:+$_apply,}$_f"
+    done
+    _txt="format=1
+id=$AOC_ID
+exploit_method=dev-system-spi
+exploit=dev-system-spi
+experimental=1
+hidden=1
+unofficial=1
+hardware_validated_by_miragem=0
+model=$AOC_MODEL
+model_ids=$AOC_MODEL_NUM,$AOC_MODEL_NAME
+model_numbers=$AOC_MODEL_NUM
+model_names=$AOC_MODEL_NAME
+os=$AOC_OS
+build=$AOC_BUILD
+build_suffix=$AOC_BUILD_SUFFIX
+plid=AG
+kernel=$AOC_KERNEL
+kernel_build=$AOC_KERNEL_BUILD
+arch=armv7
+supported=$_sup
+lock_optional=0
+superroot=sysctl
+lock=$AOC_LOCK
+grsec_lock=$AOC_LOCK
+modprobe_path=$AOC_MODPROBE
+apply=$_apply"
+    _tmp="$APPX/.target.env.aoc.$$"
+    printf '%s\n' "$_txt" > "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+    chmod 644 "$_tmp" 2>/dev/null || true
+    mv -f "$_tmp" "$APPX/target.env" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+    cp -f "$APPX/target.env" /tmp/miragem/target.env 2>/dev/null || true
+    chmod 644 /tmp/miragem/target.env 2>/dev/null || true
+    _json="{\"id\":\"$AOC_ID\",\"exploit_method\":\"dev-system-spi\",\"build\":\"$AOC_BUILD\",\"kernel\":\"$AOC_KERNEL\",\"os\":\"$AOC_OS\",\"model\":\"$AOC_MODEL\",\"supported\":$_sup,\"offsets\":{\"modprobe_path\":\"$AOC_MODPROBE\",\"grsec_lock\":\"$AOC_LOCK\"}}"
+    printf '%s\n' "$_json" > "$APPX/target.json" 2>/dev/null || true
+    chmod 644 "$APPX/target.json" 2>/dev/null || true
+    cp -f "$APPX/target.json" /tmp/miragem/target.json 2>/dev/null || true
+    chmod 644 /tmp/miragem/target.json 2>/dev/null || true
+    return 0
+}
+
 log "START uid=$(id -u 2>/dev/null) pid=$$ kernel=$(uname -r 2>/dev/null)"
 log "BUILD $(cat /etc/build-info 2>/dev/null | tr -d '\r\n ') PLID=$(cat /etc/BUILD_PLID 2>/dev/null | tr -d '\r\n ')"
-log "TARGET $(grep -E '^(id|build|kernel|os|grsec_block|grsec_lock)=' "$APPX/target.env" 2>/dev/null | tr '\n' ' ')"
+if aoc_try_detect; then
+    TARGET_KIND="$AOC_KIND"
+    if aoc_write_target_env; then
+        log "TARGET_ENV AOC id=$AOC_ID build=$AOC_BUILD supported=$([ "$AOC_KIND" = "aoc" ] && echo 1 || echo 0) json=${AOC_JSON:-embedded}"
+    else
+        log "TARGET_ENV AOC falhou (id=$AOC_ID)"
+    fi
+    if [ "$AOC_KIND" = "aoc" ]; then
+        log "TARGET id=$AOC_ID os=$AOC_OS build=$AOC_BUILD kernel=$AOC_KERNEL exploit_method=dev-system-spi model=$AOC_MODEL_NUM/$AOC_MODEL_NAME modprobe_path=$AOC_MODPROBE grsec_lock=$AOC_LOCK"
+    else
+        log "TARGET FAIL AOC: ${AOC_WHY:-gate falhou} (GhostLock/srpatch bloqueado)"
+    fi
+else
+    TARGET_KIND="ghost"
+    log "TARGET $(grep -E '^(id|build|kernel|os|grsec_block|grsec_lock)=' "$APPX/target.env" 2>/dev/null | tr '\n' ' ')"
+fi
 
 # --- diretorios e staging do manager -----------------------------------------
 mkdir -p /tmp/miragem/www /tmp/miragem/ssh/bin /tmp/miragem/ssh/home \
@@ -108,38 +265,76 @@ chmod 755 /nvram/miragem /nvram/miragem/ssh 2>/dev/null || true
 log "STAGE manager=ok ssh=ok"
 
 # --- superroot (root + grsec off por boot) -----------------------------------
+# AOC 8300X: root/grsec_lock=0 ja vieram do aocroot (dev-system-spi). NAO rodar
+# srpatch/sroot_tool H536X (offsets/tunables de outro kernel): zera apenas as
+# tunables existentes em /proc/sys/kernel/grsecurity (tunable ausente, como
+# chroot_deny_bad_rename no 3.10, e' ignorada).
+SR_METHOD="ghostlock"
 lockv=$(cat /proc/sys/kernel/grsecurity/grsec_lock 2>/dev/null)
 log "SUPERROOT before lock=${lockv:-?}"
-if [ -x "$APPX/srpatch" ]; then
-    i=0
-    while [ "$i" -lt 2 ]; do
-        lockv=$(cat /proc/sys/kernel/grsecurity/grsec_lock 2>/dev/null)
-        [ "$lockv" = "0" ] && break
-        log "SRPATCH step grsec_lock try=$((i+1))"
-        "$APPX/srpatch" step grsec_lock --no-prim --allow-lock >> "$LOG" 2>&1
-        i=$((i + 1))
-    done
+if [ "$TARGET_KIND" = "aoc" ]; then
+    SR_METHOD="aoc-sysctl"
+    log "SUPERROOT method=aoc-sysctl (AOC dev-system-spi; GhostLock/srpatch NAO aplicavel)"
+    if [ "$lockv" != "0" ]; then
+        log "SUPERROOT FAIL AOC grsec_lock=${lockv:-?} (esperado 0 via aocroot; srpatch GhostLock proibido)"
+    else
+        aoc_bad=0
+        for _f in $AOC_APPLY_FLAGS; do
+            _p="/proc/sys/kernel/grsecurity/$_f"
+            if [ ! -e "$_p" ]; then
+                log "SROOT_AOC skip $_f (ausente neste kernel)"
+                continue
+            fi
+            _b=$(cat "$_p" 2>/dev/null)
+            if [ "$_b" != "0" ]; then
+                printf '0\n' > "$_p" 2>/dev/null || true
+            fi
+            _a=$(cat "$_p" 2>/dev/null)
+            log "SROOT_AOC $_f before=${_b:-?} after=${_a:-?}"
+            [ "$_a" = "0" ] || aoc_bad=$((aoc_bad + 1))
+        done
+        log "SROOT_TOOL skip (AOC dev-system-spi; sysctl direto, sem srpatch/sroot_tool H536X)"
+        if [ "$aoc_bad" = "0" ]; then
+            log "SROOT_TOOL rc=0"
+        else
+            log "SROOT_TOOL rc=3 (bad=$aoc_bad)"
+        fi
+    fi
+elif [ "$TARGET_KIND" = "aoc_fail" ]; then
+    SR_METHOD="aoc-sysctl"
+    log "SUPERROOT skip (AOC gate falhou: ${AOC_WHY:-desconhecido}; sem srpatch/GhostLock)"
 else
-    log "SRPATCH ausente"
-fi
-lockv=$(cat /proc/sys/kernel/grsecurity/grsec_lock 2>/dev/null)
-log "SUPERROOT lock=${lockv:-?}"
-if [ -x "$APPX/sroot_tool" ]; then
-    log "SROOT_TOOL start"
-    "$APPX/sroot_tool" >> "$LOG" 2>&1
-    log "SROOT_TOOL rc=$?"
-else
-    log "SROOT_TOOL ausente"
+    if [ -x "$APPX/srpatch" ]; then
+        i=0
+        while [ "$i" -lt 2 ]; do
+            lockv=$(cat /proc/sys/kernel/grsecurity/grsec_lock 2>/dev/null)
+            [ "$lockv" = "0" ] && break
+            log "SRPATCH step grsec_lock try=$((i+1))"
+            "$APPX/srpatch" step grsec_lock --no-prim --allow-lock >> "$LOG" 2>&1
+            i=$((i + 1))
+        done
+    else
+        log "SRPATCH ausente"
+    fi
+    lockv=$(cat /proc/sys/kernel/grsecurity/grsec_lock 2>/dev/null)
+    log "SUPERROOT lock=${lockv:-?}"
+    if [ -x "$APPX/sroot_tool" ]; then
+        log "SROOT_TOOL start"
+        "$APPX/sroot_tool" >> "$LOG" 2>&1
+        log "SROOT_TOOL rc=$?"
+    else
+        log "SROOT_TOOL ausente"
+    fi
 fi
 ft=$(cat /proc/sys/kernel/grsecurity/chroot_findtask 2>/dev/null)
 lk=$(cat /proc/sys/kernel/grsecurity/grsec_lock 2>/dev/null)
 cm=$(cat /proc/sys/kernel/grsecurity/chroot_deny_mount 2>/dev/null)
 cc=$(cat /proc/sys/kernel/grsecurity/chroot_caps 2>/dev/null)
 cs=$(cat /proc/sys/kernel/grsecurity/chroot_deny_sysctl 2>/dev/null)
-log "SUPERROOT status findtask=${ft:-?} lock=${lk:-?} deny_mount=${cm:-?} caps=${cc:-?} deny_sysctl=${cs:-?}"
+log "SUPERROOT status findtask=${ft:-?} lock=${lk:-?} deny_mount=${cm:-?} caps=${cc:-?} deny_sysctl=${cs:-?} method=$SR_METHOD"
 if [ "$ft" = "0" ] && [ "$lk" = "0" ] && [ "$cm" = "0" ] && [ "$cc" = "0" ] && [ "$cs" = "0" ]; then
     SR_OK=1
-    log "SUPERROOT ok"
+    log "SUPERROOT ok method=$SR_METHOD"
 else
     SR_OK=0
     log "SUPERROOT FAIL findtask=${ft:-?} lock=${lk:-?} deny_mount=${cm:-?} caps=${cc:-?} deny_sysctl=${cs:-?}"
@@ -166,18 +361,34 @@ log "SSH pid=${spid:-none}"
 
 # --- reaplica apps do registro (retag/overlay em sessao) ----------------------
 if [ -x /tmp/miragem/apps.sh ]; then
-    log "APPS reapply start"
-    # Em builds/OS novos o helper pluglist pode nao casar com o Application e
-    # entrar em varredura longa; limita a janela para nao atrasar o DONE/hook.
-    ( cd /tmp/miragem && exec /bin/busybox setsid sh /tmp/miragem/apps.sh reapply ) > /tmp/miragem/apps-reapply.out 2>&1 &
-    _rp=$!
-    ( sleep 20; kill -9 -$_rp 2>/dev/null || true ) >/dev/null 2>&1 &
-    _rwd=$!
-    wait $_rp
-    arc=$?
-    kill $_rwd 2>/dev/null || true
-    [ "$arc" = "0" ] || /bin/busybox killall -9 pluglist 2>/dev/null || true
-    log "APPS reapply rc=$arc $(tail -c 220 /tmp/miragem/apps-reapply.out 2>/dev/null | tr '\n' ' ')"
+    # patchtool/pluglist sao helpers privados da Loja: nao vao no ZIP publico
+    # nem sao instalados pelo app; install_manager.sh so' os envia se existirem
+    # no diretorio local privado. Sem eles o apps.sh reapply retorna rc=1
+    # ("helpers ausentes") mesmo em AOC. Preflight evita falha/ruido enganosos.
+    _miss=""
+    for _n in patchtool pluglist; do
+        if [ -x "/tmp/$_n" ] || [ -f "/nvram/miragem/bin/$_n" ] || [ -f "/tmp/miragem/bin/$_n" ]; then
+            :
+        else
+            _miss="$_miss $_n"
+        fi
+    done
+    if [ -n "$_miss" ]; then
+        log "APPS reapply skip helpers ausentes:$_miss (helpers privados da Loja fora do ZIP; instale via tools/install_manager.sh se necessario)"
+    else
+        log "APPS reapply start"
+        # Em builds/OS novos o helper pluglist pode nao casar com o Application e
+        # entrar em varredura longa; limita a janela para nao atrasar o DONE/hook.
+        ( cd /tmp/miragem && exec /bin/busybox setsid sh /tmp/miragem/apps.sh reapply ) > /tmp/miragem/apps-reapply.out 2>&1 &
+        _rp=$!
+        ( sleep 20; kill -9 -$_rp 2>/dev/null || true ) >/dev/null 2>&1 &
+        _rwd=$!
+        wait $_rp
+        arc=$?
+        kill $_rwd 2>/dev/null || true
+        [ "$arc" = "0" ] || /bin/busybox killall -9 pluglist 2>/dev/null || true
+        log "APPS reapply rc=$arc $(tail -c 220 /tmp/miragem/apps-reapply.out 2>/dev/null | tr '\n' ' ')"
+    fi
 fi
 
 # --- Miragem Privacy ELF (autostart allowlist + migracao legado) -----------
@@ -411,5 +622,5 @@ for p in /proc/[0-9]*; do
     esac
 done
 if [ "$SR_OK" = "1" ]; then srword=ok; else srword=FAIL; fi
-log "STATUS uid=$(id -u 2>/dev/null) findtask=${ft:-?} lock=${lk:-?} superroot=$srword manager=${mpid:-none} ssh=${spid:-none}"
+log "STATUS uid=$(id -u 2>/dev/null) findtask=${ft:-?} lock=${lk:-?} superroot=$srword manager=${mpid:-none} ssh=${spid:-none} method=$SR_METHOD target_kind=$TARGET_KIND"
 exit 0

@@ -175,6 +175,34 @@ fi
 sync
 ```
 
+## Integração after_root / manager (2026-12-30)
+
+- `after_root.sh` detecta AOC 8300X por `/etc/build-info`, `/etc/BUILD_PLID`
+  (`AG`), `/proc/version` (kernel + data) e `pcedit -q rokumodel odmmodel`,
+  confere os alvos de `aoc_targets.json` quando o arquivo está presente e
+  grava `target.env`/`target.json` AOC em `/tmp/appx` e `/tmp/miragem`.
+  Em AOC **nunca** executa `srpatch`/GhostLock/offsets H536X; com
+  `grsec_lock=0` (já zerado pelo `aocroot`) zera apenas as tunables
+  existentes em `/proc/sys/kernel/grsecurity` (tunable ausente como
+  `chroot_deny_bad_rename` é ignorada; `sroot_tool` também trata `ENOENT`
+  como `SKIP` não fatal).
+- O app ParseJSON (fallback AOC) lê `pkg:/data/aoc8300x/aoc_targets.json`,
+  instala `target.env`/`target.json` AOC e continua **manual** (não executa
+  `aocroot` sozinho). `miragemd` detecta AOC ao vivo e reporta em
+  `/api/status` e `/api/superroot`: `target` AOC, `exploit_method=dev-system-spi`,
+  `supported/build_ok/kernel_ok/match` reais, `lock_addr=0xc043d240`;
+  `ok` só é `true` com match/validação e ações GhostLock (`apply/*`) ficam
+  bloqueadas em AOC. `method=dev-system-spi`/`ghostlock:false` também
+  desabilitam os botões de superroot GhostLock no manager HTML/Studio.
+- `APPS reapply` faz preflight de `patchtool`/`pluglist`: são helpers privados
+  da Loja, não vão no ZIP/repo público e só são enviados por
+  `tools/install_manager.sh` se existirem no diretório local privado. Sem eles
+  o `after_root` registra `APPS reapply skip helpers ausentes` (não rc=1).
+- Status do repositório continua **experimental/oculto**; os logs de hardware
+  do proprietário (2026-12-30) validaram os dois builds/offsets/root, mas
+  ainda faltam `System.map`/vmlinux dos kernels, reboot completo documentado
+  e validação independente.
+
 ## Observações
 
 - `modprobe_path`/`grsec_lock` são offsets desta build (`AGG.34E02402A`/`AGH.04E00853A`,

@@ -529,6 +529,7 @@ pre.logs{margin:0;padding:12px 14px;border-radius:12px;background:rgba(30,22,36,
       sr_unavailable:"indisponível", sr_no_lock:"este kernel não declara lock_optional; use \"por corridas\"",
       sr_unsupported:"kernel sem superroot (não portado) — bloqueado",
       sr_mismatch:"build/kernel não confere com o alvo — bloqueado",
+      sr_aoc_note:"AOC 8300X: superroot via sysctl no after_root (dev-system-spi); GhostLock/srpatch não se aplica.",
       rt_eyebrow:"Sessão (runtime)",
       za_row:"App custom (ZIP)", za_off:"nenhum ZIP preparado · use tools/zipapp.sh push",
       za_staged:"ZIP preparado para {slot} · {kb} KB · não aplicado",
@@ -654,6 +655,7 @@ pre.logs{margin:0;padding:12px 14px;border-radius:12px;background:rgba(30,22,36,
       sr_confirm:"apply superroot?", sr_applying:"applying…", sr_done:"superroot applied",
       sr_fail:"apply failed", sr_restored:"flags restored", sr_nobinary:"srpatch missing at /tmp/srpatch",
       sr_unavailable:"unavailable", sr_no_lock:"this kernel does not declare lock_optional; use \"races\"",
+      sr_aoc_note:"AOC 8300X: superroot runs over sysctl in after_root (dev-system-spi); GhostLock/srpatch does not apply.",
       rt_eyebrow:"Session (runtime)",
       za_row:"Custom app (ZIP)", za_off:"no ZIP staged · use tools/zipapp.sh push",
       za_staged:"ZIP staged for {slot} · {kb} KB · not applied",
@@ -781,6 +783,7 @@ pre.logs{margin:0;padding:12px 14px;border-radius:12px;background:rgba(30,22,36,
       sr_unavailable:"no disponible", sr_no_lock:"este kernel no declara lock_optional; usa \"por carreras\"",
       sr_unsupported:"kernel sin superroot (no portado) — bloqueado",
       sr_mismatch:"build/kernel no coincide con el objetivo — bloqueado",
+      sr_aoc_note:"AOC 8300X: superroot por sysctl en after_root (dev-system-spi); GhostLock/srpatch no aplica.",
       rt_eyebrow:"Sesión (runtime)",
       za_row:"App custom (ZIP)", za_off:"ningún ZIP preparado · usa tools/zipapp.sh push",
       za_staged:"ZIP preparado para {slot} · {kb} KB · no aplicado",
@@ -931,14 +934,18 @@ pre.logs{margin:0;padding:12px 14px;border-radius:12px;background:rgba(30,22,36,
     var el = $('#sr-state');
     if(!el || !s) return;
     st.sr = s;
-    if(s.binary === false){ el.textContent = T('sr_nobinary'); return; }
-    var ok = truthy(s.supported) && truthy(s.build_ok) && truthy(s.kernel_ok);
+    var method = String(s.exploit_method || s.method || '').toLowerCase();
+    var isAoc = method === 'dev-system-spi' || s.ghostlock === false;
+    if(s.binary === false && !isAoc){ el.textContent = T('sr_nobinary'); return; }
+    var matchOk = truthy(s.supported) && truthy(s.build_ok) && truthy(s.kernel_ok) && s.match !== false && s.ok !== false;
+    var ghostOk = matchOk && !isAoc;
     srCfg.lockAddr = s.lock_addr || '';
     srCfg.lockOptional = truthy(s.lock_optional);
+    srCfg.isAoc = isAoc;
     var bl = $('#b-sr-lock'), br = $('#b-sr-races');
-    if(bl){ bl.disabled = !ok || !s.lock_addr; if(!ok && !s.active) bl.textContent = T('sr_unavailable'); }
-    if(br) br.disabled = !ok;
-    if(s.active){
+    if(bl){ bl.disabled = !ghostOk || !s.lock_addr; if(!ghostOk && !s.active) bl.textContent = T('sr_unavailable'); }
+    if(br) br.disabled = !ghostOk;
+    if(s.active && matchOk){
       el.textContent = T('sr_on').split('{pids}').join(s.pids)
         .split('{p1}').join(s.pid1 || '?');
     } else {
@@ -946,8 +953,10 @@ pre.logs{margin:0;padding:12px 14px;border-radius:12px;background:rgba(30,22,36,
     }
     var note = $('#sr-note');
     if(note){
-      if(!truthy(s.supported)) note.textContent = T('sr_unsupported');
-      else if(!truthy(s.build_ok) || !truthy(s.kernel_ok)) note.textContent = T('sr_mismatch');
+      if(isAoc) note.textContent = T('sr_aoc_note') + (s.msg ? ' · ' + s.msg : '');
+      else if(!truthy(s.supported)) note.textContent = T('sr_unsupported');
+      else if(!truthy(s.build_ok) || !truthy(s.kernel_ok) || s.match === false) note.textContent = T('sr_mismatch');
+      else if(s.ok === false) note.textContent = s.msg || T('sr_mismatch');
       else note.textContent = T('sr_note');
     }
   }
@@ -1197,9 +1206,12 @@ pre.logs{margin:0;padding:12px 14px;border-radius:12px;background:rgba(30,22,36,
       }).catch(function(){ toast(T('toast_offline')); });
   }
   function srAction(p){
+    if(st.sr && (String(st.sr.exploit_method || st.sr.method || '').toLowerCase() === 'dev-system-spi' || st.sr.ghostlock === false)){
+      toast(T('sr_aoc_note')); return;
+    }
     if(p === 'apply/lock' || p === 'apply/races'){
       if(!srCfg.lockAddr){ toast(T('sr_mismatch')); return; }
-      if(st.sr && (!truthy(st.sr.supported) || !truthy(st.sr.build_ok) || !truthy(st.sr.kernel_ok))){
+      if(st.sr && (!truthy(st.sr.supported) || !truthy(st.sr.build_ok) || !truthy(st.sr.kernel_ok) || st.sr.match === false || st.sr.ok === false)){
         toast(T('sr_unsupported')); return;
       }
     }
