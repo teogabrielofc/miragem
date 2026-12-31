@@ -235,7 +235,7 @@ def test_ghostlock_split_contract():
     root = _repo_root()
     kj = _load_known()
     assert kj.get("default_target") == "h536x-15.3.4.2402"
-    assert [t["id"] for t in kj["targets"]] == ["h536x-15.0.4.5537", "h536x-15.3.4.2402", "3940x2-16.0.4.853", "3930br-16.0.4.853", "4850x-16.0.4.853", "3941x-16.0.4.853"]
+    assert [t["id"] for t in kj["targets"]] == ["h536x-15.0.4.5537", "h536x-15.3.4.2402", "3940x2-16.0.4.853", "3930br-16.0.4.853", "4850x-16.0.4.853", "3941x-16.0.4.853", "3930br-16.1.4.1227"]
     leg = next(t for t in kj["targets"] if t["id"] == "h536x-15.0.4.5537")
     v2 = next(t for t in kj["targets"] if t["id"] == "h536x-15.3.4.2402")
     t3940 = next(t for t in kj["targets"] if t["id"] == "3940x2-16.0.4.853")

@@ -191,6 +191,16 @@ export function ghostlockMetadataErrors(target) {
       }
     }
   }
+  const rootMethod = String(target?.root_method ?? '').trim();
+  if (rootMethod && rootMethod !== 'dev-portal-dcl-ghostlock') errors.push('root_method invalido');
+  const uafState = String(target?.parsejson_uaf ?? '').trim();
+  if (uafState && uafState !== 'patched' && uafState !== 'vulnerable') errors.push('parsejson_uaf invalido (use patched ou vulnerable)');
+  if (rootMethod === 'dev-portal-dcl-ghostlock') {
+    if (uafState !== 'patched') errors.push('root_method dev-portal-dcl-ghostlock exige parsejson_uaf=patched');
+    if (target?.experimental !== true || target?.hidden !== true || target?.unofficial !== true) errors.push('alvo portal 16.1 exige experimental/hidden/unofficial=true');
+    const rc = target?.root_chain;
+    if (!rc || !rc.init_uts_ns || !rc.v_rq || !rc.helper_md5 || !Number.isInteger(rc.root_port)) errors.push('root_chain incompleto no alvo portal 16.1');
+  }
   if (legacy) {
     if (ver && ver !== 1) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
     for (const k of V2_OFFSET_KEYS) {

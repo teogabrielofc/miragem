@@ -288,6 +288,23 @@ def stage_assets():
             raise SystemExit("target legacy 15.0.4 exige ghostlock_version=1")
         if not legacy and ver != 2:
             raise SystemExit("target nao-legacy exige ghostlock_version=2")
+        root_method = str(t.get("root_method") or "").strip()
+        parsejson_uaf = str(t.get("parsejson_uaf") or "").strip()
+        if root_method and root_method != "dev-portal-dcl-ghostlock":
+            raise SystemExit("target %s com root_method invalido" % t.get("id"))
+        if parsejson_uaf and parsejson_uaf not in ("patched", "vulnerable"):
+            raise SystemExit("target %s com parsejson_uaf invalido" % t.get("id"))
+        if root_method == "dev-portal-dcl-ghostlock":
+            if parsejson_uaf != "patched":
+                raise SystemExit("target %s: root_method portal exige parsejson_uaf=patched" % t.get("id"))
+            if not (t.get("experimental") is True and t.get("hidden") is True and t.get("unofficial") is True):
+                raise SystemExit("target %s: alvo portal 16.1 exige experimental/hidden/unofficial" % t.get("id"))
+            rc = t.get("root_chain") or {}
+            for rk in ("init_uts_ns", "v_rq", "helper_md5"):
+                if not rc.get(rk):
+                    raise SystemExit("target %s: root_chain.%s ausente" % (t.get("id"), rk))
+            if not isinstance(rc.get("root_port"), int):
+                raise SystemExit("target %s: root_chain.root_port invalido" % t.get("id"))
         stamp_mode = None
         if ver == 2:
             stamp_mode = str(t.get("stamp_mode") or "v2").strip().lower()
@@ -350,6 +367,10 @@ def stage_assets():
                 lines.append("stamp_iov=1")
             if stamp_shift is not None:
                 lines.append("stamp_shift=%d" % stamp_shift)
+        if root_method:
+            lines.append("root_method=%s" % root_method)
+        if parsejson_uaf:
+            lines.append("parsejson_uaf=%s" % parsejson_uaf)
         lines += [
             "model=%s" % t.get("model", ""),
             "model_ids=%s" % ",".join(ids_clean),

@@ -98,7 +98,7 @@ test('i18n: deteccao inicial (storage > navigator > fallback pt-BR)', () => {
 test('i18n: todas as chaves usadas em t()/tn()/data-i18n existem nos 3 idiomas', () => {
   const files = [
     'www/index.html', 'www/app.js', 'www/native.js',
-    'www/core/portal.js', 'www/core/discovery.js', 'www/core/manager.js', 'www/core/kernels.js', 'www/core/binary.js',
+    'www/core/portal.js', 'www/core/portal_dcl.js', 'www/core/discovery.js', 'www/core/manager.js', 'www/core/kernels.js', 'www/core/binary.js',
     'www/core/u501.js', 'www/core/github.js', 'www/core/http.js', 'www/core/ecp.js', 'www/core/digest.js', 'www/core/bytes.js', 'www/core/guides.js',
     'www/core/updates.js', 'www/core/onboarding.js', 'www/core/autoport.js', 'www/core/kernel_engine.js', 'www/core/payload.js', 'www/core/persistence.js', 'www/core/privacy.js', 'www/core/store.js',
     'electron/node-io.mjs', 'electron/main.mjs',

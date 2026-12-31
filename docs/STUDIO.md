@@ -34,6 +34,8 @@ remoto/launch até ativar a opção; se o launch ECP continuar bloqueado, abra o
 app Miragem manualmente na TV. O Studio mostra isso no hint da tela Conectar,
 nos cards/avisos, nos logs, no assistente guiado e nas traduções PT-BR/EN/ES.
 
+> **16.1 experimental (portal DCL + GhostLock 16.1):** o Studio ganhou a aba **Instalar → 16.1 portal DCL (experimental)**, card no **Manager** e orientação no **wizard** para o alvo oculto/experimental/não oficial **`3930br-16.1.4.1227`** (Roku Express 3930BR/3930X, OS 16.1.4 build `AEH.14E01227A`, kernel `4.9.185-grsec`). O ParseJSON UAF está corrigido no 16.1 (refcount de `roString` na tabela de interning); a nova cadeia em `www/core/portal_dcl.js` faz Digest no portal 80, upload de um ZIP DCL próprio (placeholder 4 MiB gerado localmente), injeção de comando uid 33 via `InstallLib_...`/`Convert to squash` (sufixo <=117 com `${S}`), extração/cópia do helper `root_orch3` para `/cgi-bin/pkgs`, GhostLock 16.1 (`stamp_mode=classic`/`stamp_shift=0`, `root_orch3`) e verificação `uid=0`/kernel pelo shell root 23230; opcionalmente tenta handoff de manager/SSH (melhor esforço, não validado no 16.1). Requer dev mode + senha do portal + mesma LAN; fail closed em modelo/build/OS/kernel divergentes; sem flash/MTD/update/reboot; sem persistência V2 (`root_persist*.sh` recusam o alvo). CLI PC: `tools/roku161_portal.mjs` (mesmo núcleo; `--dry-run` só lê ECP). Atribuição: técnica de portal DCL encontrada em `RebeccaSkittles/Telinux` (sem README/licença) e reimplementada de forma independente, sem redistribuir binários/assets; CVE-2017-11176 não se aplica ao 4.9.185. Detalhes em [`DEV-PORTAL-DCL.md`](DEV-PORTAL-DCL.md).
+
 ## 1. Visão geral
 
 | Camada | PC (Electron) | Celular (Android/Capacitor) | Testes Node |
@@ -176,4 +178,5 @@ Uso: `node scripts/test-tv.mjs --host <ip> --password '<senha-do-portal-dev>'` o
 - `start_servers.sh` (e o botão legado `runFallbackKernel` com `tools/fallback_kernel.py`) dependem do repo local (`MIRAGEM_REPO` ou pai do `studio/`); a análise/autoport principal já é JS puro e funciona no app empacotado. Em `update.roku` real, a criptografia/decrypt e o cálculo de hashes são feitos no JS; o PC pode usar `pcAnalyze`/`xzDecompress` como complemento para SquashFS/xz.
 - Segredos no Android usam SharedPreferences privado (sem Android Keystore/EncryptedSharedPreferences); no PC usa `safeStorage` quando disponível.
 - Root/manager são por boot na TV; se a TV reiniciar, ficam offline até novo root pelo fluxo Miragem.
+- **16.1 experimental:** alvo oculto/experimental/não oficial; somente Express 3930BR/3930X 16.1.4.1227; requer dev mode/senha do portal/mesma LAN; root/shell 23230 em RAM; sem flash/MTD/update; superroot/persistência não validados; handoff manager/SSH é melhor esforço; senha do portal nunca é logada nem embutida no app.
 - Nada de firmware/dumps/chaves/serial/MAC são versionados ou enviados ao GitHub; o Studio não executa GhostLock/root/reboot nem flash/MTD write.

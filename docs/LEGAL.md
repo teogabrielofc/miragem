@@ -58,6 +58,13 @@ avise os mantenedores.
 
 - O código original deste repositório é MIT. As **técnicas** documentadas vêm
   de pesquisa pública e da análise do próprio aparelho.
+- A técnica de injeção de comando no portal de desenvolvimento DCL usada no
+  alvo experimental 16.1 foi encontrada no repositório público no GitHub
+  **`RebeccaSkittles/Telinux`** (sem README/licença) e **reimplementada** de
+  forma independente neste projeto; nenhum binário, asset, `blockD.zip` ou
+  script daquele repositório é copiado ou redistribuído. O exploit de kernel do
+  Telinux (CVE-2017-11176) não se aplica ao kernel Roku 4.9.185 e não foi
+  usado; a escalada usa o GhostLock. Detalhes em `docs/DEV-PORTAL-DCL.md`.
 - Citações de trechos de terceiros são feitas para análise; não há
   redistribuição de obras completas.
 - Em algumas jurisdições, contornar proteções técnicas pode ser tratado de

@@ -149,16 +149,23 @@ export function evaluateSupport({ summary = {}, deviceInfo = null, kernelsDoc = 
   }
   const supported = kernelMatches.length > 0;
   const uafKnown = uafMatches.length > 0;
-  return {
+  const portalTarget = kernelMatches.find((x) => x.root_method === 'dev-portal-dcl-ghostlock' || x.parsejson_uaf === 'patched') || null;
+  const portalOnly = !!(portalTarget && kernelMatches.length === 1);
+  const kind = portalOnly ? 'portal' : (supported ? 'supported' : 'port');
+  const base = {
     supported,
-    kind: supported ? 'supported' : 'port',
-    titleKey: supported ? 'supportSupportedTitle' : 'supportPortTitle',
-    messageKey: supported ? 'supportSupportedMsg' : 'supportPortMsg',
-    instructionKey: supported ? 'supportSupportedInstruction' : 'supportPortInstruction',
+    kind,
+    titleKey: portalOnly ? 'supportPortalTitle' : (supported ? 'supportSupportedTitle' : 'supportPortTitle'),
+    messageKey: portalOnly ? 'supportPortalMsg' : (supported ? 'supportSupportedMsg' : 'supportPortMsg'),
+    instructionKey: portalOnly ? 'supportPortalInstruction' : (supported ? 'supportSupportedInstruction' : 'supportPortInstruction'),
     targetIds: kernelMatches.map((x) => x.id),
     uafTargetId: uafMatches[0]?.id || null,
     uafKnown,
     kernelListed: supported,
+    parsejsonPatched: portalOnly,
+    rootMethod: portalOnly ? String(portalTarget.root_method || '') : '',
+    portalTargetId: portalOnly ? portalTarget.id : null,
+    portalExperimental: portalOnly ? portalTarget.experimental === true : false,
     osVersion,
     softwareBuild,
     buildNumber,
@@ -168,4 +175,5 @@ export function evaluateSupport({ summary = {}, deviceInfo = null, kernelsDoc = 
     u501Active: u501Active === null ? !!(summary.u501Active) : !!u501Active,
     miragemWorks: true,
   };
+  return base;
 }

@@ -233,13 +233,14 @@ test('gzip, zImage, xz (hook PC) e raw com marcadores', async () => {
 
 test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4 x v2 3940X2 16.0.4 x v2 3930BR 16.0.4 e default/latest', () => {
   assert.equal(KERNELS.default_target, 'h536x-15.3.4.2402');
-  assert.equal(KERNELS.targets.length, 6);
+  assert.equal(KERNELS.targets.length, 7);
   const leg = KERNELS.targets.find((t) => t.id === 'h536x-15.0.4.5537');
   const v2 = KERNELS.targets.find((t) => t.id === 'h536x-15.3.4.2402');
   const t3940 = KERNELS.targets.find((t) => t.id === '3940x2-16.0.4.853');
   const t3930aeh = KERNELS.targets.find((t) => t.id === '3930br-16.0.4.853');
   const t4850 = KERNELS.targets.find((t) => t.id === '4850x-16.0.4.853');
   const t3941 = KERNELS.targets.find((t) => t.id === '3941x-16.0.4.853');
+  const t161 = KERNELS.targets.find((t) => t.id === '3930br-16.1.4.1227');
   assert.equal(leg.ghostlock_version, 1);
   assert.equal(v2.ghostlock_version, 2);
   assert.equal(t3940.ghostlock_version, 2);
@@ -278,6 +279,10 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   assert.equal(t3930aeh.offsets.init_cred, '0xc0771cd8');
   assert.equal(t3930aeh.offsets.tcp_wmem_data, '0xc0799950');
   assert.equal(t3930aeh.offsets.ghost_buf, '0xc0771cd0');
+  assert.equal(t161.hidden, true); assert.equal(t161.experimental, true); assert.equal(t161.unofficial, true);
+  assert.equal(t161.parsejson_uaf, 'patched'); assert.equal(t161.root_method, 'dev-portal-dcl-ghostlock');
+  assert.equal(t161.build, 'AEH.14E01227A'); assert.equal(t161.offsets.rb_erase, '0xc0386774');
+  assert.equal(t161.root_chain.task_comm_offset, '0x3b8');
   assert.equal(t3930aeh.offsets.panic_on_oops, '0xc079f76c');
   for (const k of v2keys) assert.ok(/^0x[0-9a-fA-F]+$/.test(t3930aeh.offsets[k]), 'v2 3930BR AEH tem ' + k);
   assert.equal(t3940.offsets.ghost_buf, '0xc0a1b84c');
@@ -402,7 +407,7 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   // Studio resources espelham a mesma tabela (6 alvos + default)
   const res = JSON.parse(fs.readFileSync(path.join(STUDIO_DIR, 'www/resources/kernels.json'), 'utf8'));
   assert.equal(res.default_target, 'h536x-15.3.4.2402');
-  assert.deepEqual(res.targets.map((t) => [t.id, t.ghostlock_version]), [['h536x-15.0.4.5537', 1], ['h536x-15.3.4.2402', 2], ['3940x2-16.0.4.853', 2], ['3930br-16.0.4.853', 2], ['4850x-16.0.4.853', 2], ['3941x-16.0.4.853', 2]]);
+  assert.deepEqual(res.targets.map((t) => [t.id, t.ghostlock_version]), [['h536x-15.0.4.5537', 1], ['h536x-15.3.4.2402', 2], ['3940x2-16.0.4.853', 2], ['3930br-16.0.4.853', 2], ['4850x-16.0.4.853', 2], ['3941x-16.0.4.853', 2], ['3930br-16.1.4.1227', 2]]);
 });
 
 test('kernels.json: matching de alvos, mismatch de kernel/build e validacao de simbolos', () => {

@@ -34,8 +34,9 @@ kernel write primitive, a bad flash write, or a partial update can brick the TV.
   internet.
 - The mitmproxy foothold impersonates third-party hosts and uses a forged
   certificate chain. Do not point it at traffic that is not yours.
-- Do not accept a Roku OS update while researching this chain: 16.0 removes the
-  certificate chain the foothold depends on (and may fix GhostLock).
+- Do not accept a Roku OS update while researching this chain without a target:
+  16.0 removes the certificate chain the foothold depends on, and 16.1 patches
+  the ParseJSON UAF (`docs/DEV-PORTAL-DCL.md`).
 
 ## What is not in this repository
 
@@ -59,7 +60,37 @@ private report) so it can be removed.
 - **Leaked secrets in this repository**: contact the maintainers privately
   before opening a public issue.
 
+## Experimental Roku OS 16.1.4 dev-portal method (hidden/unofficial target)
+
+The target `3930br-16.1.4.1227` (Roku Express 3930BR/3930X, OS **16.1.4**
+build **`AEH.14E01227A`**, kernel `4.9.185-grsec`) is **experimental, hidden and
+unofficial** and is outside the normal catalog. The ParseJSON UAF is **patched**
+in 16.1 (the BrightScript interning table now increments the `roString`
+refcount); the new chain uses a command injection in the **dev-mode portal**
+(`InstallLib_...` + `Convert to squash`, uid 33, output in `/pkgs/out`) and then
+the 16.1 GhostLock to a RAM-only root shell on TCP 23230. It requires **dev
+mode + the portal password + the same LAN** and only runs when model, exact
+build, OS and post-root kernel match; all other models/builds fail closed.
+
+- **No flash/MTD/NVRAM/bootloader/update/reboot** and **no root persistence**
+  (`root_persist*.sh` reject `root_method=dev-portal-dcl-ghostlock` /
+  `parsejson_uaf=patched`). No firmware, serial, MAC, device-id, keys or portal
+  password are stored in the repo or logs; the portal password is entered by
+  the user in Studio and is never logged, and the Roku app embeds no password.
+- Validated only on the owner's Express 16.1.4 (root shell 23230, uid=0,
+  kernel check); **superroot, persistence and the best-effort manager/SSH
+  handoff were not validated** on 16.1.4. Use only on hardware you own.
+- **Attribution:** the dev-portal DCL command-injection technique was found in
+  the public GitHub repo **`RebeccaSkittles/Telinux`** (no README/license) and
+  independently reimplemented here; no Telinux binaries/assets/`blockD.zip` are
+  redistributed. Telinux's kernel exploit (CVE-2017-11176) does not apply to
+  the Roku 4.9.185 kernel and was not used. See `docs/DEV-PORTAL-DCL.md`.
+
 ## Supported versions
 
-The kernel offsets are specific to the exact 15.0.4.5537 build. Other builds are
-unsupported and will likely panic the device. See `docs/RE.md`.
+The kernel offsets are specific to the exact build/model. The normal validated
+catalog covers H536X 15.0.4.5537 / 15.3.4.2402 (4.9.118) and 16.0.4.853 targets
+(3940X2/3940BR2/3940RW2, 3930BR/3930X, 3941X; 4.9.185-grsec); 4850X 16.0.4.853
+is experimental. The 16.1.4.1227 target above is experimental/hidden/unofficial.
+Other builds are unsupported and will likely panic the device. See
+`docs/RE.md` and `docs/DEV-PORTAL-DCL.md`.

@@ -107,6 +107,16 @@ export function validateDerivedTarget(target) {
       }
     }
   }
+  const rootMethod = String(target.root_method ?? '').trim();
+  if (rootMethod && rootMethod !== 'dev-portal-dcl-ghostlock') errors.push('root_method invalido');
+  const uafState = String(target.parsejson_uaf ?? '').trim();
+  if (uafState && uafState !== 'patched' && uafState !== 'vulnerable') errors.push('parsejson_uaf invalido (use patched ou vulnerable)');
+  if (rootMethod === 'dev-portal-dcl-ghostlock') {
+    if (uafState !== 'patched') errors.push('root_method dev-portal-dcl-ghostlock exige parsejson_uaf=patched');
+    if (target.experimental !== true || target.hidden !== true || target.unofficial !== true) errors.push('alvo portal 16.1 exige experimental/hidden/unofficial=true');
+    const rc = target.root_chain || {};
+    if (!isHex32(rc.init_uts_ns) || !isHex32(rc.v_rq) || !rc.helper_md5 || !Number.isInteger(rc.root_port)) errors.push('root_chain incompleto no alvo portal 16.1');
+  }
   if (legacy && glv === 1) {
     for (const k of PAYLOAD_V2_OFFSET_KEYS) {
       if (offsets[k] !== undefined && offsets[k] !== null && String(offsets[k]) !== 'TODO') errors.push(`campo v2 proibido no legacy 15.0.4: ${k}`);
@@ -183,6 +193,8 @@ export function targetEnvFromTarget(target) {
   if (glv === 2 && danceMode === 'helper') lines.push('dance_mode=helper');
   if (glv === 2 && target.stamp_iov === true) lines.push('stamp_iov=1');
   if (glv === 2 && target.stamp_shift !== undefined && target.stamp_shift !== null) lines.push(`stamp_shift=${target.stamp_shift}`);
+  if (String(target.root_method || '').trim()) lines.push(`root_method=${envClean(target.root_method)}`);
+  if (String(target.parsejson_uaf || '').trim()) lines.push(`parsejson_uaf=${envClean(target.parsejson_uaf)}`);
   lines.push(
     `model=${envClean(target.model)}`,
     `model_ids=${targetModelIdList(target).map(envClean).join(',')}`,

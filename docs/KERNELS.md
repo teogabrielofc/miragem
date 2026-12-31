@@ -6,7 +6,7 @@ O arquivo de dados é **`kernels.json`** (raiz do repositório).
 O Miragem roda no **Roku OS 15.0.4/15.3.4/16.0.4** por dois caminhos: em **TVs
 Roku com Ginga/DTV Play** (fluxo original) e, **sem Ginga**, pelo app Roku
 **ParseJSON UAF** (`miragem-roku.zip`, `Miragem 1.2.12`, dev mode/sideload). O
-registro (`kernels.json`, 6 alvos) tem entradas verificadas na TV para o
+registro (`kernels.json`, 7 alvos: 5 normais + 2 experimentais/ocultos) tem entradas verificadas na TV para o
 **H536X / Philco PTV24G5YR2CP** (kernel **4.9.118 ARMv7** sem KASLR):
 **15.0.4.5537** (build `G1G.04E05537A`, caminho legacy 1.2.0) e **15.3.4.2402**
 (build `DDG.34E02402A`, GhostLock v2 — `ghost_buf`/`init_task`/`init_fs`/
@@ -21,7 +21,12 @@ V2 `MODE=experimental` em 2 reboots controlados); e para o **Roku Express 4K+
 3941X** em **16.0.4.853** (`CRH.04E00853A`, `4.9.185-grsec`) validação completa
 (read/root/chroot-escape/superroot, fluxo do app 1.2.12 e persistência V2 em 2
 reboots controlados); o **Roku Ultra 4850X/4850R** (`G6H.04E00853A`) segue como
-alvo **experimental**, fora do catálogo normal (ver §2). Outras builds entram como novas
+alvo **experimental**, fora do catálogo normal (ver §2). Em **Roku OS 16.1.4 build
+1227 (`AEH.14E01227A`)** o UAF do ParseJSON está corrigido; o alvo **experimental/oculto/não
+oficial `3930br-16.1.4.1227`** (Express 3930BR/3930X, `4.9.185-grsec`, `stamp_mode=classic`/
+`stamp_shift=0`) usa o método **dev-portal DCL + GhostLock 16.1** do Studio
+(`root_method: "dev-portal-dcl-ghostlock"`, `parsejson_uaf: "patched"`) — ver
+[`DEV-PORTAL-DCL.md`](DEV-PORTAL-DCL.md). Outras builds entram como novas
 entradas em `kernels.json` (basta portar o GhostLock — `docs/PORTING.md`, com
 autoport via uid 501); até lá, o app/instalador deve recusar o GhostLock em
 kernel desconhecido (e o app ParseJSON abre o fallback uid 501 `u501sh` 2223
@@ -117,6 +122,9 @@ para coleta/port).
 | `kimage` | string | propriedade do kernel: `no KASLR`, `KASLR`, ... |
 | `verified` | array | o que foi testado nessa build: `read`, `root`, `chroot-escape` |
 | `offsets` | object | tabela abaixo; valores hex em string para não perder formatação |
+| `root_method` | string | opcional; `dev-portal-dcl-ghostlock` só no alvo experimental 16.1.4.1227 (exige `parsejson_uaf=patched`, `hidden/experimental/unofficial=true` e `root_chain`) |
+| `parsejson_uaf` | string | opcional; `patched` (16.1.4) ou `vulnerable`; `patched` significa que o app ParseJSON não se aplica |
+| `root_chain` | object | metadados do helper `root_orch3` 16.1 (`helper`, `helper_md5`, `root_port`, `task_comm_offset`, `init_uts_ns`, `v_rq`, `pcpu0_offset`, `rq0`) |
 
 ### 1.1 `offsets`
 
@@ -429,6 +437,30 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   marcado `experimental: true` fica fora do catálogo normal do instalador,
   landing e `/api/targets` até completar a validação de chroot/nsproxy/superroot/
   persistência; não reivindicar superroot.
+- **Roku Express 3930BR/3930X, OS 16.1.4.1227 (build `AEH.14E01227A`), kernel
+  `4.9.185-grsec`, armv7 sem KASLR — EXPERIMENTAL/OCULTO/NÃO OFICIAL
+  (`3930br-16.1.4.1227`, fora do catálogo normal):** o **ParseJSON UAF está
+  corrigido** no 16.1 (a tabela de interning passou a incrementar o refcount
+  do `roString` antes de guardar o ponteiro; o ponteiro stale não é mais
+  devolvido). O método validado usa o **portal de desenvolvimento** (DCL
+  `InstallLib_...` + `Convert to squash`, uid 33, saída em `/pkgs/out`),
+  transfere o helper estático **`root_orch3`** e executa o **GhostLock 16.1**
+  (`stamp_mode=classic`, `stamp_shift=0`; 23 offsets iguais ao 3930BR 16.0.4
+  exceto `rb_erase=0xc0386774` `+0x40`; `task_comm=0x3b8` em
+  `root_chain`) para `real_cred/cred=init_cred`, `task->fs=init_fs` e shell
+  root em RAM na porta 23230. Validado `read`/`root`/`chroot-escape` na
+  Express 16.1.4 do proprietário; **superroot (`verified: []`,
+  `lock_optional:false`), persistência e o handoff opcional
+  manager/SSH (melhor esforço) não foram validados** no 16.1.4. Requer dev
+  mode + senha do portal + mesma LAN; fail closed em qualquer outro
+  modelo/build/kernel; sem flash/MTD/NVRAM/update/reboot. O app Roku detecta o
+  alvo patched, bloqueia o caminho ParseJSON/GhostLock antigo e orienta o uso
+  do Studio; o Studio/CLI implementam a cadeia em `core/portal_dcl.js` /
+  `tools/roku161_portal.mjs`. Atribuição: técnica de portal DCL encontrada em
+  `RebeccaSkittles/Telinux` (sem README/licença) e reimplementada de forma
+  independente; nenhum binário/asset do Telinux é redistribuído; CVE-2017-11176
+  não se aplica ao 4.9.185 e não é usado. Detalhes em
+  [`DEV-PORTAL-DCL.md`](DEV-PORTAL-DCL.md).
 - **Roku Express 4K+ 3941X (Marlin), OS 16.0.4.853 (build `CRH.04E00853A`,
   kernel `4.9.185-grsec`, armv7 THUMB2, sem KASLR, base `0xc0208000`/
   `_stext=0xc02081c0`) — VALIDADO em dispositivo (2026-12-28), suporte

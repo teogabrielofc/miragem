@@ -862,7 +862,7 @@ return JSON.stringify(out);
   function renderTargetList(){
     var box = $('#kgate-list');
     box.textContent = '';
-    var list = (CATALOG || []).filter(function(t){ return !t.experimental; });
+    var list = (CATALOG || []).filter(function(t){ return !t.experimental && !t.hidden; });
     if (!list.length){
       var p = document.createElement('p');
       p.className = 'tnone';

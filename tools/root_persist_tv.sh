@@ -210,6 +210,7 @@ validate_target_env_file() {
         if (val["kernel"] != kr) exit 1
         if (val["supported"] != "1") exit 1
         if (val["format"] != "1") exit 1
+        if (val["root_method"] == "dev-portal-dcl-ghostlock" || val["parsejson_uaf"] == "patched") { print "alvo portal 16.1 nao suporta persistencia V2"; exit 1 }
         if (tolower(val["arch"]) !~ /arm/) exit 1
         suf = val["build_suffix"]; bld = val["build"]
         if (suf == "" && bld != "") { n = split(bld, a, "."); suf = a[n] }

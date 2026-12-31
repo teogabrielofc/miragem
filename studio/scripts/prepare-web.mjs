@@ -36,6 +36,8 @@ copyIf(path.join(REPO, 'apps/miragem-roku/dist/miragem-roku.zip'), path.join(RES
 copyIf(path.join(REPO, 'kernels.json'), path.join(RES, 'kernels.json'), { required: true });
 copyIf(path.join(REPO, 'brightscript_targets.json'), path.join(RES, 'brightscript_targets.json'));
 copyIf(path.join(REPO, 'aoc_targets.json'), path.join(RES, 'aoc_targets.json'));
+copyIf(path.join(REPO, 'tools/roku161_root_orch3.arm'), path.join(RES, 'roku161_root_orch3.arm'), { required: true });
+copyIf(path.join(REPO, 'exploit/roku161/handoff.sh'), path.join(RES, 'roku161_handoff.sh'), { required: true });
 
 // Assets visuais
 copyIf(path.join(REPO, 'assets/logo.png'), path.join(ASSETS, 'logo.png'), { required: true });

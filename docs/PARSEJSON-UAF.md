@@ -15,6 +15,8 @@ kernel) leva a **root + superroot** na build validada.
 > no app. Outras builds/TVs exigem validação. Pesquisa feita na própria TV;
 > sem flash/MTD/U-Boot/update.
 
+> **Roku OS 16.1.4 (build 1227 / `AEH.14E01227A`): ParseJSON UAF CORRIGIDO.** A tabela de interning de strings do `libBrightScript.so` 16.1 passou a incrementar o refcount do `roString` (objeto `+0x0c`) antes de guardar o ponteiro na entrada; no 16.0.4 esse incremento não existia. Os testes comportamentais (`oracle3`, `oracle_lenbypass`, `oracle_split`, `oracle_nonempty`) não devolvem mais ponteiro stale. Para esse build o Miragem **não** usa o app ParseJSON/GhostLock normal: o alvo experimental/oculto `3930br-16.1.4.1227` (`parsejson_uaf: "patched"`, `root_method: "dev-portal-dcl-ghostlock"`) usa a injeção DCL no portal dev (uid 33) + GhostLock 16.1 pelo Studio/CLI, com root em RAM na porta 23230 (sem flash/MTD/update; superroot/persistência não validados). Detalhes, atribuição e limites em [`DEV-PORTAL-DCL.md`](DEV-PORTAL-DCL.md).
+
 ## 1. Resumo
 
 ```

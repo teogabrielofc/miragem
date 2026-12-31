@@ -3257,6 +3257,17 @@ sub activateRow(index as Integer)
     if tag = "inst_start_pj" then
         startParseJsonInstall()
         return
+    else if tag = "inst_show_portal" then
+        m.installer.stage = "portal"
+        m.installer.target = findPatchedParseJsonTarget(getDeviceInfo())
+        resetInstallerLog()
+        instLogLine("ParseJSON UAF corrigido no Roku OS 16.1.4; use o metodo experimental do Miragem Studio: Instalar -> 16.1 portal DCL.")
+        instLogLine("Requer dev mode + senha do portal + mesma LAN; o app nao tem a senha nem executa a injecao uid33/GhostLock 16.1.")
+        instLogLine("Sem flash/MTD/update; root do 16.1 e RAM-only. O app segue como manager/status depois que o Studio sobe o manager 8090.")
+        m.sel = 0
+        renderInstallerView()
+        updateFocusVisual()
+        return
     else if tag = "inst_show_ginga" then
         m.installer.stage = "ginga"
         m.sel = 0
@@ -5037,6 +5048,31 @@ function dynPrepareParseJson() as Boolean
     return true
 end function
 
+function isPatchedParseJsonTarget(kt as Object) as Boolean
+    if kt = invalid or type(kt) <> "roAssociativeArray" then return false
+    if getStr(kt, "parsejson_uaf") = "patched" then return true
+    if getStr(kt, "root_method") = "dev-portal-dcl-ghostlock" then return true
+    return false
+end function
+
+function findPatchedParseJsonTarget(info as Object) as Object
+    if m.kernelTargets = invalid or info = invalid then return invalid
+    for each kt in m.kernelTargets
+        if isPatchedParseJsonTarget(kt) then
+            tbuild = getStr(kt, "build")
+            fullBuildOk = (tbuild <> "" and (Instr(1, "" + info.buildNumber, tbuild) > 0 or Instr(1, "" + info.raw, tbuild) > 0))
+            osOk = osCompatible(getStr(kt, "os"), info)
+            modelOk = targetModelCompatible(kt, info, fullBuildOk)
+            print "MIRAGEM: patched ParseJSON target "; getStr(kt, "id"); " osOk="; osOk; " fullBuildOk="; fullBuildOk; " modelOk="; modelOk
+            if osOk and fullBuildOk and modelOk then
+                print "MIRAGEM: ParseJSON patched target MATCH "; getStr(kt, "id")
+                return kt
+            end if
+        end if
+    end for
+    return invalid
+end function
+
 function findParseJsonTarget(info as Object) as Object
     if m.bsTargets = invalid then return invalid
     print "MIRAGEM: findParseJsonTarget raw os='"; info.os; "' build='"; info.build; "' buildNumber='"; info.buildNumber; "' model='"; info.model; "' hw='"; info.hw; "' modelNumber='"; info.modelNumber; "' modelName='"; info.modelName; "' modelDisplay='"; info.modelDisplay; "' ecp="; info.ecp
@@ -5239,6 +5275,10 @@ function targetEnvText(kt as Object) as String
         dm = LCase(TrimStr(getStr(kt, "dance_mode")))
         if dm <> "" and dm <> "inline" then return ""
     end if
+    rm = getStr(kt, "root_method")
+    if rm <> "" then lines.Push("root_method=" + rm)
+    pu = getStr(kt, "parsejson_uaf")
+    if pu <> "" then lines.Push("parsejson_uaf=" + pu)
     lines.Push("model=" + getStr(kt, "model"))
     lines.Push("model_ids=" + targetModelIdsCsv(kt))
     lines.Push("model_numbers=" + modelListCsv(targetModelNumbers(kt)))
@@ -5352,6 +5392,7 @@ end function
 
 function isV2GhostlockTarget(kt as Object) as Boolean
     if kt = invalid then return false
+    if isPatchedParseJsonTarget(kt) then return false
     if isLegacyH536xIdentity(kt) then return false
     if getInt(kt, "ghostlock_version") <> 2 then return false
     if targetModelTokens(kt).Count() = 0 then return false
@@ -5634,6 +5675,20 @@ end sub
 sub startParseJsonInstall()
     info = getDeviceInfo()
     m.installer.deviceInfo = info.model + "/" + info.hw + " · OS " + info.os + " build " + info.build
+    p161 = findPatchedParseJsonTarget(info)
+    if p161 <> invalid then
+        m.installer.stage = "portal"
+        m.installer.target = p161
+        resetInstallerLog()
+        instLogLine("ParseJSON UAF corrigido no Roku OS 16.1.4 (tabela de interning passou a segurar o refcount do roString); o metodo ParseJSON/GhostLock do app nao se aplica.")
+        instLogLine("Alvo experimental 16.1: " + getStr(p161, "id") + " · build " + getStr(p161, "build") + " · kernel " + getStr(p161, "kernel"))
+        instLogLine("Use o Miragem Studio (PC/Android): Instalar -> 16.1 portal DCL (experimental). O Studio faz a injecao uid33 no portal + GhostLock 16.1 e verifica uid=0/kernel.")
+        instLogLine("Este app nao conhece a senha do portal dev e nao executa a injecao; requer dev mode + senha do portal + mesma LAN. Sem flash/MTD/update; root RAM-only.")
+        instLogLine("Depois do root pelo Studio, toque em Verificar root: se o manager 8090 subir, este app abre o manager; o handoff de manager/SSH e melhor esforco.")
+        renderInstallerView()
+        updateFocusVisual()
+        return
+    end if
     tgt = findParseJsonTarget(info)
     modelKnown = deviceModelMatchesAny(info, m.kernelTargets)
     if not modelKnown then modelKnown = deviceModelMatchesAny(info, m.bsTargets)
@@ -5890,7 +5945,10 @@ sub renderInstallerView()
         m.top.findNode("footer").text = "Miragem " + m.appVersion + " · verificando estado de root"
     else if st = "menu" then
         setViewHeader("MIRAGEM · INSTALADOR", "Instalar root nesta TV", "TV sem root: escolha o metodo de instalacao")
-        if tgt <> invalid then
+        p161Menu = findPatchedParseJsonTarget(info)
+        if p161Menu <> invalid then
+            m.rows.Push(mkRow("ParseJSON UAF corrigido no 16.1", "Alvo " + getStr(p161Menu, "id") + " · build " + getStr(p161Menu, "build") + " · use o Miragem Studio: Instalar -> 16.1 portal DCL (experimental)", "Ver", "inst_show_portal", invalid, "0xB8860BFF"))
+        else if tgt <> invalid then
             pjAct = "Iniciar"
             pjSub = "descoberta dinamica em runtime -> RCE uid501 -> GhostLock -> superroot -> manager/SSH · tabela opcional " + getStr(tgt, "id")
             m.rows.Push(mkRow("ParseJSON UAF (app dev, sem Ginga)", pjSub, pjAct, "inst_start_pj", invalid, "0x2F7D5BFF"))
@@ -5929,6 +5987,19 @@ sub renderInstallerView()
         instLogLine("5) Quando GET 8090/api/status responder root:true, este app entra no manager automaticamente.")
         instLogLine("Obs.: nao requer dev mode; requer Ginga/ISDB-Tb e PC na mesma rede (47127/47140/47190/47192/47193).")
         m.top.findNode("footer").text = "Ginga: guide + polling de root · manager 8090"
+    else if st = "portal" then
+        p161 = findPatchedParseJsonTarget(info)
+        if p161 = invalid then p161 = m.installer.target
+        setViewHeader("MIRAGEM · INSTALADOR · 16.1", "ParseJSON UAF corrigido no 16.1", "Metodo experimental: Miragem Studio (portal DCL uid33 + GhostLock 16.1)")
+        m.rows.Push(mkRow("Use o Miragem Studio (PC/Android)", "Instalar -> 16.1 portal DCL (experimental) · requer dev mode + senha do portal + mesma LAN", "", "", invalid, "0x2F7D5BFF"))
+        if p161 <> invalid then
+            m.rows.Push(mkRow("Alvo 16.1 experimental (oculto)", getStr(p161, "id") + " · " + getStr(p161, "build") + " · " + getStr(p161, "kernel") + " · sem flash/MTD/update; root RAM-only", "", "", invalid, "0xB8860BFF"))
+        else
+            m.rows.Push(mkRow("Alvo 16.1 experimental (oculto)", "Express 3930BR/3930X · OS 16.1.4 build AEH.14E01227A · kernel 4.9.185-grsec", "", "", invalid, "0xB8860BFF"))
+        end if
+        m.rows.Push(mkRow("Verificar manager/root agora", "GET 8090/api/status; se o root/manager do Studio subiu, abre o manager", "Verificar", "inst_check_root", invalid, "0x2F7D5BFF"))
+        m.rows.Push(mkRow("Voltar aos metodos", "ParseJSON UAF / Ginga / 16.1", "Voltar", "inst_menu", invalid, "0x4B3A55FF"))
+        m.top.findNode("footer").text = "16.1: ParseJSON corrigido · root pelo Studio (portal DCL + GhostLock) · app nao guarda senha do portal"
     else if st = "running" then
         setViewHeader("MIRAGEM · INSTALADOR", "Instalando (ParseJSON UAF)", "Nao saia do app durante a instalacao")
         if m.installer.phase = "wait_root" then

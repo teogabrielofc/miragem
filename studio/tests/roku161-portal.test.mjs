@@ -1,0 +1,324 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { unzipSync } from 'fflate';
+import { md5, utf8Encode, utf8Decode, base64ToBytes, bytesToBase64 } from '../www/core/bytes.js';
+import { parseDigestChallenge, getWwwAuthenticate } from '../www/core/digest.js';
+import { validateDerivedTarget, targetEnvFromTarget } from '../www/core/payload.js';
+import { setLocale, hasKey, t } from '../www/core/i18n.js';
+import {
+  DCL_MAX_SUFFIX, ROKU161_ROOT_METHOD, ROKU161_TARGET_ID,
+  buildDclCommandSuffix, buildPlaceholderDclZip, buildDclZip, parseDclPortalMessages,
+  matchRoku161Device, roku161RootArgs, verifyRoku161Helper,
+  buildRoku161HandoffZip, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp,
+  PortalDclSession, uploadDclArchive, runDclCommand, rootShellExec,
+} from '../www/core/portal_dcl.js';
+import { STUDIO_DIR, KERNELS, nodeTransport, listen, closeServer } from './helpers.mjs';
+
+const REPO = path.resolve(STUDIO_DIR, '..');
+const read = (p) => fs.readFileSync(path.join(REPO, p));
+const pass = 'fixture-pass-161';
+
+function cloneTarget(extra = {}) {
+  const t = KERNELS.targets.find((x) => x.id === ROKU161_TARGET_ID);
+  return { ...JSON.parse(JSON.stringify(t)), ...extra };
+}
+
+function parseMultipart(body, contentType) {
+  const m = /boundary=([^;]+)/i.exec(contentType || '');
+  if (!m) return { fields: {}, files: {} };
+  const boundary = Buffer.from(`--${m[1].replace(/^"|"$/g, '')}`);
+  const parts = [];
+  let start = body.indexOf(boundary);
+  while (start >= 0) {
+    start += boundary.length;
+    if (body.subarray(start, start + 2).toString() === '--') break;
+    if (body.subarray(start, start + 2).toString() === '\r\n') start += 2;
+    const next = body.indexOf(boundary, start);
+    if (next < 0) break;
+    const raw = body.subarray(start, next - 2); // strip CRLF before boundary
+    const hdrEnd = raw.indexOf('\r\n\r\n');
+    if (hdrEnd >= 0) {
+      const head = raw.subarray(0, hdrEnd).toString('utf8');
+      const data = raw.subarray(hdrEnd + 4);
+      const name = /name="([^"]+)"/.exec(head)?.[1] || '';
+      const filename = /filename="([^"]*)"/.exec(head)?.[1];
+      parts.push({ name, filename, data });
+    }
+    start = next;
+  }
+  const fields = {}; const files = {};
+  for (const p of parts) {
+    if (p.filename !== undefined) files[p.name] = { filename: p.filename, data: p.data };
+    else fields[p.name] = p.data.toString('utf8');
+  }
+  return { fields, files };
+}
+
+async function createMockRoku161() {
+  const state = {
+    nonce: 'nonce-161', authFailures: 0, installs: [], commands: [], files: new Map(), virtual: new Map(),
+    rootReady: false, rootArgs: '', handoffRan: false, cleanupRan: false, rootPort: 0,
+    out: '', managerProbeCalls: 0,
+  };
+  // fake root shell TCP server on ephemeral port
+  const rootServer = net.createServer((sock) => {
+    let buf = '';
+    sock.on('data', (d) => {
+      buf += d.toString('utf8');
+      if (!buf.includes('exit')) return;
+      let reply = '';
+      if (buf.includes('id 2>&1')) reply = 'uid=0(root) gid=0(root) groups=0(root)\n';
+      else if (buf.includes('uname -r')) reply = 'Linux version 4.9.185-grsec (builder@host) #1 SMP PREEMPT Wed Dec 23 21:29:10 UTC 2026 armv7l\n';
+      else if (buf.includes('handoff.sh')) { state.handoffRan = true; reply = 'DONE\n'; }
+      else if (buf.includes('CLEANED')) { state.cleanupRan = true; reply = 'CLEANED\n'; }
+      else reply = 'ok\n';
+      sock.end(reply + '\n__MIRAGEM_161_DONE__\n');
+    });
+    sock.on('error', () => {});
+  });
+  state.rootPort = await new Promise((resolve) => rootServer.listen(0, '127.0.0.1', () => resolve(rootServer.address().port)));
+
+  const portalServer = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    const url = new URL(req.url, 'http://x');
+    if (url.pathname !== '/plugin_install' && url.pathname !== '/pkgs/out') { res.writeHead(404); res.end('not found'); return; }
+    const auth = req.headers.authorization || '';
+    if (!auth) {
+      res.writeHead(401, { 'WWW-Authenticate': `Digest qop="auth", realm="rokudev", nonce="${state.nonce}"` });
+      res.end(); return;
+    }
+    const m = {};
+    for (const part of auth.replace(/^Digest\s+/i, '').split(',')) { const i = part.indexOf('='); if (i > 0) m[part.slice(0, i).trim()] = part.slice(i + 1).trim().replace(/^"|"$/g, ''); }
+    const ha1 = md5(`rokudev:rokudev:${pass}`);
+    const ha2 = md5(`${req.method}:${m.uri}`);
+    const expected = md5(`${ha1}:${m.nonce}:${m.nc}:${m.cnonce}:${m.qop}:${ha2}`);
+    if (m.response !== expected) {
+      state.authFailures++;
+      res.writeHead(401, { 'WWW-Authenticate': `Digest qop="auth", realm="rokudev", nonce="${state.nonce}"` });
+      res.end(); return;
+    }
+    if (url.pathname === '/pkgs/out') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(state.out); return; }
+    if (req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html><body>Plugin Installation</body></html>'); return; }
+    const mp = parseMultipart(body, req.headers['content-type']);
+    const mysubmit = mp.fields.mysubmit || '';
+    if (mysubmit.startsWith('InstallLib_')) {
+      const suffix = mysubmit.slice('InstallLib_'.length);
+      const archive = mp.files.archive?.data;
+      if (!archive) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('Invalid action'); return; }
+      state.installs.push({ suffix, size: archive.length, md5: md5(archive), filename: mp.files.archive.filename });
+      state.files.set(suffix, archive);
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<html><body><font color="red">Component Library Received: ${archive.length} bytes stored.</font></body></html>`);
+      return;
+    }
+    if (mysubmit === 'Convert to squash') {
+      const last = state.installs[state.installs.length - 1];
+      const suffix = last ? last.suffix : '';
+      let cmd = '';
+      const mm = /\$\(S=\$\{PWD%\$\{PWD#\?\}\};\((.*?)\)>pkgs\$\{S\}out 2>&1\)/.exec(suffix);
+      if (mm) cmd = mm[1].replace(/\$\{S\}/g, '/');
+      state.commands.push(cmd);
+      if (cmd.startsWith('busybox unzip -o /incoming/devlib_')) {
+        const tag = /devlib_([a-z0-9]+)\.zip/.exec(cmd)?.[1] || '';
+        const dest = /-d \/incoming\/([a-z]+)/.exec(cmd)?.[1] || 'w';
+        const zip = state.files.get(tag);
+        if (!zip) state.out = 'unzip: no such file';
+        else {
+          const entries = unzipSync(new Uint8Array(zip));
+          const lines = [`Archive:  /incoming/devlib_${tag}.zip`];
+          for (const [name, data] of Object.entries(entries)) {
+            const vpath = `/incoming/${dest}/${name}`;
+            state.virtual.set(vpath, Buffer.from(data));
+            lines.push(`  inflating: ${name}`);
+            if (name === 'r') state.rootArgs = utf8Decode(data);
+          }
+          state.out = lines.join('\n') + '\n';
+        }
+      } else if (cmd.startsWith('busybox cp ')) {
+        const mm2 = /busybox cp \/incoming\/w\/p \/cgi-bin\/pkgs\/p/.exec(cmd);
+        if (mm2 && state.virtual.has('/incoming/w/p')) {
+          state.virtual.set('/cgi-bin/pkgs/p', state.virtual.get('/incoming/w/p'));
+          state.out = '';
+        } else state.out = 'cp: No such file or directory';
+      } else if (cmd.startsWith('busybox sh /incoming/w/r')) {
+        state.rootReady = true;
+        state.out = 'ORCH2 start pid=1 uid=33\nTARGET pid=2 comm=gagent\nORCH real_cred write rc=0 read=c0771cd8\nROOT_ENTER uid=0 euid=0 sh=1 busybox=1 tmp=1\nROOTSHELL_READY port=' + state.rootPort + '\n';
+      } else if (cmd.includes('busybox rm -rf /incoming/w')) {
+        state.out = '';
+      } else {
+        state.out = '';
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<html><body><font color="red">Failure: Failed to convert file: devlib_${suffix}.zip to squash</font></body></html>`);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<font color="red">Invalid action</font>');
+  });
+  const portalPort = await listen(portalServer);
+  return {
+    state, portalPort,
+    async close() {
+      await closeServer(portalServer);
+      await new Promise((r) => rootServer.close(r));
+    },
+  };
+}
+
+test('16.1 target: hidden/experimental/unofficial, exact model/build/kernel gate, env metadata e support', () => {
+  const t161 = cloneTarget();
+  assert.equal(t161.hidden, true); assert.equal(t161.experimental, true); assert.equal(t161.unofficial, true);
+  assert.equal(t161.root_method, ROKU161_ROOT_METHOD); assert.equal(t161.parsejson_uaf, 'patched');
+  assert.equal(t161.ghostlock_version, 2); assert.equal(t161.stamp_mode, 'classic'); assert.equal(t161.stamp_shift, 0);
+  assert.equal(t161.os, '16.1.4.1227'); assert.equal(t161.build, 'AEH.14E01227A'); assert.equal(t161.build_suffix, '14E01227A');
+  assert.equal(t161.kernel, '4.9.185-grsec'); assert.equal(t161.offsets.rb_erase, '0xc0386774');
+  assert.equal(t161.offsets._stext, '0xc02081c0'); assert.equal(t161.offsets.task_fs, '0x468');
+  assert.equal(t161.root_chain.init_uts_ns, '0xc076b2e0'); assert.equal(t161.root_chain.v_rq, '0xdfb2e324');
+  assert.equal(t161.root_chain.task_comm_offset, '0x3b8');
+  assert.deepEqual(t161.verified, ['read', 'root', 'chroot-escape']);
+  assert.deepEqual(t161.superroot.verified, []);
+  assert.equal(validateDerivedTarget(t161).ok, true);
+  const envText = targetEnvFromTarget(t161);
+  assert.match(envText, /^root_method=dev-portal-dcl-ghostlock$/m);
+  assert.match(envText, /^parsejson_uaf=patched$/m);
+  assert.match(envText, /^stamp_mode=classic$/m);
+  assert.match(envText, /^stamp_shift=0$/m);
+
+  const good = { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A_@20261223_21:29' };
+  assert.equal(matchRoku161Device(good, KERNELS).ok, true);
+  assert.equal(matchRoku161Device({ ...good, modelNumber: '3930X' }, KERNELS).ok, true);
+  // 16.0.4 AEH (mesmo modelo, build antigo) e builds erradas nao casam 16.1
+  for (const bad of [
+    { ...good, buildNumber: 'AEH.04E00853A_@20261028_02:10', osVersion: '16.0.4', softwareBuild: '853' },
+    { ...good, buildNumber: 'AEH.14E01227B' },
+    { ...good, buildNumber: 'AEH.14E01227A2' },
+    { ...good, modelName: 'Roku TV' },
+    { ...good, modelNumber: '3940BR2' },
+    { ...good, osVersion: '16.1.4', softwareBuild: '1228' },
+    { ...good, kernel: '4.9.118' },
+  ]) assert.equal(matchRoku161Device(bad, KERNELS).ok, false, JSON.stringify(bad));
+  // alvo sem flags hidden/experimental/unofficial falha fechado
+  const noFlags = { ...t161, experimental: false };
+  assert.equal(matchRoku161Device(good, { targets: [noFlags] }).ok, false);
+  // helper md5 e args
+  const helper = read('studio/www/resources/roku161_root_orch3.arm');
+  assert.equal(verifyRoku161Helper(t161, helper), t161.root_chain.helper_md5);
+  assert.throws(() => verifyRoku161Helper(t161, Buffer.from('x')));
+  assert.deepEqual(roku161RootArgs(t161), ['0xc0771c24', '0xc0771cd8', '0xc07780d4', '0xc076b2e0', '0xc079f76c', '0xdfb2e324']);
+  // Studio support explica ParseJSON corrigido no 16.1
+  return import('../www/core/updates.js').then(({ evaluateSupport }) => {
+    const sup = evaluateSupport({ summary: { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A' }, kernelsDoc: KERNELS, targetsDoc: { targets: [] } });
+    assert.equal(sup.supported, true); assert.equal(sup.kind, 'portal'); assert.equal(sup.parsejsonPatched, true);
+    assert.equal(sup.rootMethod, ROKU161_ROOT_METHOD); assert.equal(sup.portalTargetId, ROKU161_TARGET_ID);
+    assert.equal(sup.uafKnown, false);
+    for (const loc of ['pt-BR', 'en', 'es']) {
+      setLocale(loc);
+      assert.ok(hasKey('supportPortalTitle', loc)); assert.ok(hasKey('r161ErrSuffixLong', loc));
+      assert.match(t('supportPortalTitle').toLowerCase(), /16\.1/);
+    }
+    setLocale('pt-BR');
+  });
+});
+
+test('portal DCL: sufixo validado <=117, paths ${S}, DCL ZIP proprio e rejeicoes', () => {
+  const cmd = 'busybox unzip -o /incoming/devlib_gabcde.zip -d /incoming/w';
+  const suf = buildDclCommandSuffix(cmd);
+  assert.equal(suf.length <= DCL_MAX_SUFFIX, true);
+  assert.match(suf, /^dcl_X\$\(S=\$\{PWD%\$\{PWD#\?\}\};\(/);
+  assert.ok(suf.includes('${S}incoming${S}devlib_gabcde.zip'));
+  assert.ok(suf.endsWith(')>pkgs${S}out 2>&1)'));
+  assert.throws(() => buildDclCommandSuffix('echo ' + 'x'.repeat(200)), /longo|too long/i);
+  assert.throws(() => buildDclCommandSuffix('echo $(id); rm /tmp/x'), /recusado|rejected/i);
+  assert.throws(() => buildDclCommandSuffix('echo `id`'), /recusado|rejected/i);
+  // placeholder DCL valido gerado localmente (sem asset do Telinux)
+  const z = buildPlaceholderDclZip();
+  assert.ok(z.length < 64 * 1024);
+  const entries = unzipSync(z);
+  assert.ok(entries['manifest'] && entries['source/main.brs'] && entries['data.bin']);
+  assert.equal(entries['data.bin'].length, 4 * 1024 * 1024);
+  assert.match(utf8Decode(entries['manifest']), /title=MiragemDevLib/);
+  const extra = buildDclZip({ p: { data: read('studio/www/resources/roku161_root_orch3.arm'), mode: 0o755 }, r: { data: utf8Encode('#!/bin/sh\n'), mode: 0o755 } });
+  const ez = unzipSync(extra);
+  assert.ok(ez.p && ez.r && ez.p.length > 1000);
+  // mensagens do portal
+  assert.equal(parseDclPortalMessages('<font color="red">Component Library Received: 1 bytes stored.</font>').messages.length, 1);
+});
+
+test('portal 16.1 mock: Digest -> DCL uid33 -> root_orch3 -> uid0/kernel -> handoff manager -> cleanup', async () => {
+  const mock = await createMockRoku161();
+  const target = cloneTarget({ root_chain: { ...cloneTarget().root_chain, root_port: mock.state.rootPort } });
+  const kernelsDoc = { targets: [target] };
+  const device = { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A' };
+  const transport = nodeTransport();
+  const helperBytes = read('studio/www/resources/roku161_root_orch3.arm');
+  const logs = [];
+  try {
+    // helper/target mismatch fail-closed antes de qualquer POST
+    const badHelper = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device, kernelsDoc, helperBytes: Buffer.from('notelf'),
+      onLog: (m, lv) => logs.push([lv, m]),
+    });
+    assert.equal(badHelper.ok, false);
+    assert.equal(mock.state.installs.length, 0);
+    // aparelho errado fail-closed
+    const badDev = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device: { ...device, buildNumber: 'AEH.04E00853A' }, kernelsDoc, helperBytes,
+    });
+    assert.equal(badDev.ok, false);
+    assert.equal(mock.state.installs.length, 0);
+
+    const res = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device, kernelsDoc, helperBytes,
+      onLog: (m, lv) => logs.push([lv, m]),
+    });
+    assert.equal(res.ok, true, res.error);
+    assert.equal(res.root, true); assert.equal(res.rootVerified, true); assert.equal(res.targetVerified, true);
+    assert.equal(mock.state.authFailures, 0);
+    assert.equal(mock.state.rootReady, true);
+    assert.ok(mock.state.rootArgs.includes('/cgi-bin/pkgs/p 0xc0771c24 0xc0771cd8 0xc07780d4 0xc076b2e0 0xc079f76c 0xdfb2e324'));
+    assert.ok(mock.state.virtual.has('/cgi-bin/pkgs/p'));
+    assert.match(res.output, /ROOTSHELL_READY/);
+    // os uploads de comando usam sufixo <=117
+    for (const inst of mock.state.installs) assert.ok(inst.suffix.length <= DCL_MAX_SUFFIX);
+    // todos os uploads DCL sao nosso ZIP valido (manifest/data.bin)
+    for (const inst of mock.state.installs) {
+      const z = mock.state.files.get(inst.suffix);
+      const u = unzipSync(new Uint8Array(z));
+      assert.ok(u['manifest'] && u['data.bin'] && u['data.bin'].length === 4 * 1024 * 1024);
+    }
+
+    // handoff: bundle montado do ZIP embutido, extraido em /incoming/m, handoff.sh via shell root
+    const handoffScript = read('studio/www/resources/roku161_handoff.sh');
+    const appZipPath = fs.existsSync(path.join(REPO, 'apps/miragem-roku/dist/miragem-roku.zip')) ? 'apps/miragem-roku/dist/miragem-roku.zip' : 'studio/www/resources/miragem-roku.zip';
+    const appZip = read(appZipPath);
+    const bundle = buildRoku161HandoffZip({ appZipBytes: appZip, target, handoffScript });
+    const bz = unzipSync(bundle);
+    assert.ok(bz['miragemd'] && bz['handoff.sh'] && bz['handoff.marker'] && bz['target.env'] && bz['target.json']);
+    assert.match(utf8Decode(bz['target.env']), /^root_method=dev-portal-dcl-ghostlock$/m);
+    const hr = await runRoku161ManagerHandoff(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, target,
+      appZipBytes: appZip, handoffScript, rootPort: mock.state.rootPort, tempTags: res.tempTags,
+      managerProbe: async () => { mock.state.managerProbeCalls++; return { ok: true, data: { root: true, version: 'mock' } }; },
+      onLog: (m, lv) => logs.push([lv, m]),
+    });
+    assert.equal(hr.ok, true, hr.error);
+    assert.equal(mock.state.handoffRan, true);
+    assert.ok(mock.state.virtual.has('/incoming/m/handoff.sh'));
+    assert.ok(mock.state.virtual.has('/incoming/m/target.env'));
+
+    // cleanup best effort via root shell (remove staging, tags)
+    const tags = [...res.tempTags, ...hr.tags];
+    const cl = await cleanupRoku161Temp(transport, '127.0.0.1', { port: mock.state.rootPort, tags });
+    assert.equal(cl.ok, true);
+    assert.equal(mock.state.cleanupRan, true);
+    // nenhum log/senha vaza
+    const logText = logs.map((x) => x.join(' ')).join('\n');
+    assert.equal(logText.includes(pass), false);
+  } finally { await mock.close(); }
+});

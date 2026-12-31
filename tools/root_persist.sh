@@ -81,6 +81,7 @@ validate_target_env() {
         for (i in req) { k = req[i]; if (val[k] == "" || !hx(val[k])) { print "campo ausente/invalido: " k > "/dev/stderr"; exit 1 } }
         if (val["supported"] != "1") { print "supported!=1" > "/dev/stderr"; exit 1 }
         if (val["format"] != "1") { print "format!=1" > "/dev/stderr"; exit 1 }
+        if (val["root_method"] == "dev-portal-dcl-ghostlock" || val["parsejson_uaf"] == "patched") { print "alvo portal 16.1 nao suporta persistencia V2" > "/dev/stderr"; exit 1 }
         if (tolower(val["arch"]) !~ /arm/) { print "arch invalido" > "/dev/stderr"; exit 1 }
         if (val["apply"] == "") { print "apply vazio" > "/dev/stderr"; exit 1 }
         if (nflags < 1) { print "sem flags" > "/dev/stderr"; exit 1 }
