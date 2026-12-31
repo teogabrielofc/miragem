@@ -81,7 +81,6 @@ validate_target_env() {
         for (i in req) { k = req[i]; if (val[k] == "" || !hx(val[k])) { print "campo ausente/invalido: " k > "/dev/stderr"; exit 1 } }
         if (val["supported"] != "1") { print "supported!=1" > "/dev/stderr"; exit 1 }
         if (val["format"] != "1") { print "format!=1" > "/dev/stderr"; exit 1 }
-        if (val["root_method"] == "dev-portal-dcl-ghostlock" || val["parsejson_uaf"] == "patched") { print "alvo portal 16.1 nao suporta persistencia V2" > "/dev/stderr"; exit 1 }
         if (tolower(val["arch"]) !~ /arm/) { print "arch invalido" > "/dev/stderr"; exit 1 }
         if (val["apply"] == "") { print "apply vazio" > "/dev/stderr"; exit 1 }
         if (nflags < 1) { print "sem flags" > "/dev/stderr"; exit 1 }
@@ -235,12 +234,37 @@ build_bundle() {
     fi
     [ -s "$out/appx/target.json" ] || die "target.json ausente/invalido para $tid"
     grep -qi 'TODO' "$out/appx/target.json" && die "target.json contem TODO"
-    if [ "$tid" = "h536x-15.0.4.5537" ]; then mode="validated"; else mode="experimental"; fi
+    local root_method
+    root_method="$(sed -n 's/^root_method=//p' "$out/appx/target.env" | head -n 1 | tr -d ' \r\n')"
+    if [ "$root_method" = "dev-portal-dcl-ghostlock" ]; then mode="portal161"; elif [ "$tid" = "h536x-15.0.4.5537" ]; then mode="validated"; else mode="experimental"; fi
     if [ "$mode" = "validated" ]; then
         grep -qx 'ghostlock_version=1' "$out/appx/target.env" || die "target.env legacy sem ghostlock_version=1"
         ! grep -qE '^(ghost_buf|init_task|init_fs|init_nsproxy|panic_on_oops)=' "$out/appx/target.env" || die "target.env legacy com campos v2"
     else
-        grep -qx 'ghostlock_version=2' "$out/appx/target.env" || die "target.env experimental sem ghostlock_version=2"
+        grep -qx 'ghostlock_version=2' "$out/appx/target.env" || die "target.env nao-legacy sem ghostlock_version=2"
+    fi
+    if [ "$mode" = "portal161" ]; then
+        grep -qx 'parsejson_uaf=patched' "$out/appx/target.env" || die "target.env portal sem parsejson_uaf=patched"
+        grep -qx 'stamp_mode=classic' "$out/appx/target.env" || die "target.env portal sem stamp_mode=classic"
+        grep -qx 'stamp_shift=0' "$out/appx/target.env" || die "target.env portal sem stamp_shift=0"
+        for rk in init_uts_ns task_comm_offset root_port; do
+            grep -q "^${rk}=" "$out/appx/target.env" || die "target.env portal sem $rk"
+        done
+        cp -f "$HERE/roku161_root_orch3.arm" "$out/appx/root_orch3" || die "root_orch3 ausente"
+        cp -f "$HERE/root_persist_after_portal.sh" "$out/appx/rootpersist_after.sh" || die "root_persist_after_portal.sh ausente"
+        cp -f "$HERE/../exploit/roku161/handoff.sh" "$out/appx/handoff.sh" || die "handoff.sh ausente"
+        printf 'miragem-roku161-handoff\n' > "$out/appx/handoff.marker"
+        _ev() { sed -n "s/^$1=//p" "$out/appx/target.env" | head -n 1 | tr -d ' \r\n'; }
+        _pcpu="$(_ev __per_cpu_offset)"
+        [ -n "$_pcpu" ] || die "target.env sem __per_cpu_offset"
+        pcpu_read=$(printf '0x%x' $(( _pcpu - 4 ))) || die "falha pcpu_read"
+        _vrq="$(_ev v_rq)"; [ -n "$_vrq" ] || _vrq=0x0
+        printf '%s %s %s %s %s %s %s %s %s %s %s %s %s %s %s\n' \
+            "$(_ev init_nsproxy)" "$(_ev init_cred)" "$(_ev init_fs)" "$(_ev init_uts_ns)" "$(_ev panic_on_oops)" "$_vrq" \
+            "$(_ev runqueues)" "$pcpu_read" "$(_ev rq_curr)" "$(_ev init_task)" "$(_ev task_fs)" "$(_ev task_real_cred)" \
+            "$(_ev task_cred)" "$(_ev task_comm_offset)" "$(_ev root_port)" > "$out/appx/root_orch3.args" || die "falha root_orch3.args"
+        chmod 755 "$out/appx/root_orch3" "$out/appx/rootpersist_after.sh" "$out/appx/handoff.sh"
+        chmod 644 "$out/appx/handoff.marker" "$out/appx/root_orch3.args"
     fi
     if [ "$mode" = "validated" ]; then
         # overrides legacy H536X (mesma ordem do app: legacy por cima do bin/*)
@@ -255,12 +279,17 @@ build_bundle() {
             fi
         done
     else
-        # experimental/derivado: usa binarios genericos runtime-config do app
+        # experimental/derivado/portal161: usa binarios genericos runtime-config do app
         [ -f "$out/appx/after_root.sh" ] || die "ZIP sem bin/after_root.sh"
         mv -f "$out/appx/after_root.sh" "$out/appx/after_root_orig.sh"
         for req in target.json kernels.json targets.json gx_bind_soft rootagent_clean srpatch sroot_tool miragemd apps.sh miragem-privacy; do
-            [ -s "$out/appx/$req" ] || die "bundle experimental sem $req"
+            [ -s "$out/appx/$req" ] || die "bundle $mode sem $req"
         done
+        if [ "$mode" = "portal161" ]; then
+            for req in root_orch3 root_orch3.args rootpersist_after.sh handoff.sh handoff.marker; do
+                [ -s "$out/appx/$req" ] || die "bundle portal161 sem $req"
+            done
+        fi
         grep -qi 'TODO' "$out/appx/target.json" && die "target.json contem TODO"
         grep -qi 'TODO' "$out/appx/kernels.json" && die "kernels.json contem TODO"
     fi
@@ -296,6 +325,7 @@ build_bundle() {
         echo "target_id=$tid"
         echo "gx_bind_soft_md5=$(md5_file "$out/appx/gx_bind_soft")"
         echo "after_root_md5=$(md5_file "$out/appx/after_root_orig.sh")"
+        [ -f "$out/appx/root_orch3" ] && echo "root_orch3_md5=$(md5_file "$out/appx/root_orch3")" || true
         echo "mode=$mode"
     } > "$out/SOURCE.txt"
     info "bundle local ok: $(wc -l < "$out/MANIFEST.md5") arquivos; target=$tid mode=$mode; source zip md5 $(md5_file "$ZIP")"

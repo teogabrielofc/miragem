@@ -721,7 +721,8 @@
         "root",
         "chroot-escape",
         "superroot",
-        "handoff"
+        "handoff",
+        "persistence"
       ],
       "offsets": {
         "_stext": "0xc02081c0",
@@ -806,12 +807,12 @@
           "sysctl"
         ],
         "lock_optional": false,
-        "note": "Flags/offsets do bloco grsec derivados estaticamente do kernel 4.9.185-grsec (build 2026-12-23) pelo tools/fallback_kernel.py e conferidos com o 16.0.4 AEH. VALIDADO em RAM no 16.1.4 (2026-12-31): os 12 flags de apply foram zerados via srpatch step <flag> --no-prim (GhostLock classico, 1 escrita por filho; sem kread2) e probes reais passaram (mount tmpfs/proc, dmesg/klogctl, chmod 0777, mknod, unix bind/connect, shmget/shmat, sysctl printk). grsec_lock permaneceu 1 (nao foi desligado); sroot_tool via /proc/sys/kernel/grsecurity falha EPERM no 16.1 (usar srpatch direto). Persistencia pos-boot permanece bloqueada (root_persist*.sh recusam root_method portal; boot usa gx_bind_soft/ParseJSON UAF corrigido no 16.1)."
+        "note": "Flags/offsets do bloco grsec derivados estaticamente do kernel 4.9.185-grsec (build 2026-12-23) pelo tools/fallback_kernel.py e conferidos com o 16.0.4 AEH. VALIDADO em RAM no 16.1.4 (2026-12-31): os 12 flags de apply sao zerados automaticamente no fluxo Studio/CLI e no boot persistente via srpatch step <flag> --no-prim (GhostLock classico; sem kread2/--dry/sroot_tool), com probes reais (mount tmpfs/proc, klogctl/dmesg, chmod, mknod, unix bind/connect, shmget/shmat, sysctl write). grsec_lock permanece 1; sroot_tool via /proc/sys/kernel/grsecurity falha EPERM no 16.1. Rollback seguro usa srpatch restore/sysctl; em falha parcial o reboot limpa as flags."
       },
       "root_chain": {
         "impl": "root_orch3",
         "helper": "roku161_root_orch3.arm",
-        "helper_md5": "8d03accf6d2838d10e7471a5bdde01bf",
+        "helper_md5": "fa50f5fdcf99160c1f18ea7dc2ad7b42",
         "device_uid": 33,
         "portal_root": "/cgi-bin/pkgs",
         "root_port": 23230,
@@ -820,16 +821,22 @@
         "pcpu0_offset": "0x1f3d6000",
         "rq0": "0xdfb2de80",
         "v_rq": "0xdfb2e324",
-        "note": "Cadeia validada na TV do proprietario em 2026-12-31: portal DCL uid33 -> GhostLock classico (stamp_shift=0) -> cred/real_cred=init_cred, task->fs=init_fs, root shell TCP 23230 (RAM apenas). Helper parametrizado: modo 15 args (init_task, task_fs, task_real_cred, task_cred, task_comm_off, root_port) alem do modo 6/9 args; alvo derivado do firmware AEH.14E01227A reproduz os mesmos offsets/init_uts_ns/task_comm. Handoff manager 8090 + SSH 22 validado em hardware no 16.1.4 (2026-12-31; sessao RAM, dropbear/staging em /nvram/miragem/ssh; reboot limpa). Superroot em RAM validado via srpatch direto (ver bloco superroot); persistencia pos-boot NAO suportada/fail-closed no 16.1.",
+        "note": "Cadeia validada na TV do proprietario em 2026-12-31: portal DCL uid33 -> GhostLock classico (stamp_shift=0) -> cred/real_cred=init_cred, task->fs=init_fs, root shell TCP 23230 (RAM apenas). Helper parametrizado (15 args + post_script opcional) com offsets derivados tambem automaticamente do firmware oficial por build-number; alvo derivado de AEH.14E01227A reproduz os mesmos offsets/init_uts_ns/task_comm. Fluxo automatico: root -> superroot (srpatch step --no-prim + probes) -> handoff manager 8090/SSH 22 -> root persistente via hook NVRAM /nvram/SharedObjectNumPages (boot uid 501 -> root_orch3 -> superroot -> handoff, sem portal/senha/UAF). Validado em reboot real; disable remove/restaura o hook e reboot limpa root/superroot/manager/SSH. O mesmo hook mantem o caminho ParseJSON UAF pre-16.1 via gx_bind_soft.",
         "handoff_verified": [
           "manager-8090",
           "ssh-22"
+        ],
+        "persistence_verified": [
+          "nvram-hook",
+          "root_orch3-boot",
+          "superroot-auto",
+          "handoff-auto"
         ]
       },
       "experimental": true,
       "hidden": true,
       "unofficial": true,
-      "note": "Roku Express 3930BR/3930X, Roku OS 16.1.4 build 1227 (AEH.14E01227A), kernel 4.9.185-grsec armv7 sem KASLR (imagem base 0xc0208000, _stext=0xc02081c0), build do kernel 2026-12-23. O UAF do ParseJSON esta CORRIGIDO no 16.1; o procedimento usa injecao DCL no portal dev (uid 33) -> root_orch3 parametrizado (15 args; offsets derivados tambem automaticamente do firmware oficial por build-number no Studio/CLI) -> root real + rootfs do host + shell root 23230 em RAM. Validado read/root/chroot-escape/superroot(RAM via srpatch)/handoff(manager 8090 + SSH 22; RAM; 2026-12-31) na Express do proprietario. Persistencia pos-boot NAO suportada (root_persist*.sh fail-closed; boot usa ParseJSON UAF corrigido); sem flash/MTD/NVRAM/bootloader/update. Alvo oculto/experimental/nao oficial, somente modelo+build+OS exatos; requer dev mode + senha do portal + mesma LAN. Sem firmware/identificador do aparelho/chave no repo."
+      "note": "Roku Express 3930BR/3930X, Roku OS 16.1.4 build 1227 (AEH.14E01227A), kernel 4.9.185-grsec armv7 sem KASLR (imagem base 0xc0208000, _stext=0xc02081c0), build do kernel 2026-12-23. O UAF do ParseJSON esta CORRIGIDO no 16.1; o fluxo automatico do Studio/CLI usa injecao DCL no portal dev (uid 33) -> root_orch3 parametrizado (offsets tambem derivados automaticamente do firmware oficial por build-number) -> superroot RAM (srpatch step --no-prim + probes; grsec_lock=1) -> handoff manager 8090/SSH 22 -> root persistente via hook NVRAM /nvram/SharedObjectNumPages (boot uid 501 -> root_orch3 -> superroot -> handoff, sem portal/senha/UAF). Validado read/root/chroot-escape/superroot/handoff/persistence em reboot real na Express do proprietario (2026-12-31; disable+reboot confirmou estado limpo). Persistencia e generica por via no target.env: ParseJSON UAF pre-16.1 continua usando gx_bind_soft no boot. Sem flash/MTD/bootloader/update; alvo oculto/experimental/nao oficial, somente modelo+build+OS exatos; requer dev mode + senha do portal + mesma LAN. Sem firmware/identificador do aparelho/chave no repo."
     }
   ]
 }

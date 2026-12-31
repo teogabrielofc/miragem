@@ -1504,7 +1504,7 @@ export default {
   r161LogError: "Error 16.1: {err}",
   r161LogHandoffBuild: "Armando bundle de manager/SSH desde la app embebida...",
   r161LogHandoffExtract: "Extrayendo bundle del manager en el jail (/incoming/m)...",
-  r161LogHandoffRun: "Ejecutando handoff.sh por el shell root (mejor esfuerzo)...",
+  r161LogHandoffRun: "Ejecutando handoff.sh por el shell root (manager 8090/SSH 22)...",
   r161LogHandoffShellWarn: "El shell root no confirmó el handoff; comprobando manager/SSH igualmente.",
   r161LogHandoffOk: "Handoff del manager: {manager} · SSH={ssh}",
   r161LogHandoffFail: "Manager 8090 no respondió tras el handoff; el shell root 23230 sigue activo.",
@@ -1531,15 +1531,15 @@ export default {
   r161CardTitle: "Root vía portal dev DCL (experimental)",
   r161CardTag: "oculto · no oficial",
   r161Lead: "Objetivo experimental oculto para Roku Express 3930BR/3930X, OS 16.1.4 build 1227 (AEH.14E01227A), kernel 4.9.185-grsec. El UAF de ParseJSON está corregido en 16.1; esta cadena usa inyección de comando en el portal de desarrollo (uid 33) y luego el GhostLock 16.1 (root_orch3) para root real en RAM. La inyección DCL es una ruta heredada del portal dev observada en el viejo Telstra TV 2 y aún presente en 16.1.4 — no es exclusiva de 16.1; sin embargo el helper GhostLock/offsets y el gate actual solo se validan para este objetivo exacto.",
-  r161Warn: "Requiere dev mode + contraseña del portal + misma LAN. Solo si modelo/build/OS/kernel coinciden (objetivo validado) o con opt-in explícito en objetivo derivado; sin flash/MTD/NVRAM/bootloader/update. Superroot en RAM validado en 16.1.4 vía srpatch directo (grsec_lock sigue 1; sroot_tool por sysctl da EPERM) y handoff manager 8090/SSH 22 validado en RAM (reboot limpia). La persistencia post-boot sigue bloqueada/fail-closed en 16.1 (ParseJSON corregido en el boot V2).",
+  r161Warn: "Requiere dev mode + contraseña del portal + misma LAN. Objetivo validado (o derivado con opt-in explícito); sin flash/MTD/bootloader/update. La cadena automática aplica superroot en RAM (grsec_lock sigue 1; sroot_tool por sysctl da EPERM) y handoff manager/SSH; el root persistente usa el hook NVRAM /nvram/SharedObjectNumPages (boot como uid 501 con root_orch3 + superroot + handoff; para ParseJSON UAF pre-16.1 el boot usa gx_bind_soft). Desactiva con botón/CLI para quitar el hook; reboot limpia la sesión RAM.",
   r161Credit: "La técnica de inyección en el portal dev se encontró en el repositorio público GitHub RebeccaSkittles/Telinux (sin README/licencia) y se reimplementó de forma independiente aquí; no se redistribuye ningún binario/asset suyo. El exploit de kernel de Telinux (CVE-2017-11176) no aplica en 4.9.185 y no se usa.",
-  r161HandoffLabel: "Tras el root, levantar manager 8090/SSH 22 (validado en 16.1.4 en RAM; reboot limpia)",
-  r161RootBtn: "Ejecutar root vía portal DCL (16.1.4 experimental)",
+  r161HandoffLabel: "Tras root/superroot, levantar manager 8090/SSH 22 automáticamente (RAM)",
+  r161RootBtn: "Ejecutar cadena completa (root + superroot + handoff + persistencia)",
   r161CleanupBtn: "Limpiar temporales",
   r161CleanupDone: "Temporales del portal 16.1 eliminados (mejor esfuerzo).",
   r161CleanupFail: "No pude limpiar vía shell root 23230: {err}",
   r161StatusTitle: "Estado del portal dev DCL / objetivo 16.1",
-  r161StepsHint: "Pasos: Digest en portal 80 → upload DCL propio (4 MiB placeholder + root_orch3) → comando uid 33 vía Convert to squash → unzip/cp en /cgi-bin/pkgs → GhostLock 16.1 (helper 15 args/offsets derivados) → verificación uid=0/kernel → handoff opcional manager/SSH (validado en RAM) → superroot opcional vía srpatch directo (RAM). Persistencia post-boot no soportada en 16.1; reboot limpia root/superroot/manager/SSH.",
+  r161StepsHint: "Cadena automática: Digest en portal 80 → upload DCL propio (root_orch3 + srpatch + target.env) → uid 33 → GhostLock 16.1 (helper 15 args/offsets) → shell root 23230 → superroot RAM (12 flags vía srpatch step --no-prim + probes) → handoff manager 8090/SSH 22 → root persistente opcional vía hook NVRAM /nvram/SharedObjectNumPages (boot uid 501 → root_orch3 → superroot → handoff, sin portal/contraseña/UAF). La persistencia ParseJSON UAF sigue aceptada para objetivos pre-16.1/vulnerables.",
   r161LogTitle: "Log del portal dev DCL",
   r161StateIdle: "En espera",
   r161StateRunning: "Ejecutando cadena 16.1...",
@@ -1566,7 +1566,7 @@ export default {
   r161LogFail: "La cadena 16.1 falló: {err}",
   r161RootOkToast: "Root 16.1 activo (RAM) — shell root 23230",
   r161RootFailToast: "Falló el root 16.1: {err}",
-  r161HandoffOkToast: "Manager/SSH del handoff 16.1 online (mejor esfuerzo)",
+  r161HandoffOkToast: "Manager/SSH del handoff 16.1 online (RAM; reboot limpia)",
   mgrHubR161Title: "Portal dev DCL (experimental)",
   mgrHubR161Desc: "Root vía portal dev DCL: inyección uid 33 + GhostLock 16.1; validado solo para Express 3930BR/3930X 16.1.4.1227. En otras versiones/builds el portal dev DCL sigue disponible como sonda/diagnóstico uid 33 (sin root hasta validar objetivo/helper).",
   mgrHubR161Btn: "Abrir portal dev DCL",
@@ -1642,4 +1642,96 @@ export default {
   r161DerivedNeedsConfirm: "Marca la confirmación de objetivo no validado para habilitar.",
   r161LogStartUnvalidated: "Iniciando root DERIVADO/NO VALIDADO {id} ({build}) en {ip} (opt-in explícito)...",
   r161ConfirmUnvalidated: "ATENCIÓN: objetivo derivado NO validado {id} ({build}, firmware sha256 {sha}…). ¿Ejecutar GhostLock root_orch3 en esta TV? Sin flash/MTD/NVRAM/update; root en RAM.",
+  r161ErrSuperrootMissing: "Superroot automático no disponible: faltan srpatch/archivo o listas de flags en el objetivo.",
+
+  r161ErrSuperrootStage: "Fallo al preparar srpatch/target.env en el shell root: {out}",
+
+  r161ErrSuperrootStep: "Superroot falló en el flag {flag}: {out}",
+
+  r161ErrSuperrootProbes: "Superroot no verificado (probes/estado): {missing}",
+
+  r161LogSuperrootStart: "Superroot automático: aplicando {count} flags vía srpatch step <flag> --no-prim (sin kread2/--dry; grsec_lock permanece 1)...",
+
+  r161LogSuperrootFlag: "superroot flag {flag}: {state}",
+
+  r161LogSuperrootRollback: "Rollback superroot: restaurados={restored} fallos={failed}",
+
+  r161LogSuperrootProbe: "probe {name}: {state}",
+
+  r161LogSuperrootOk: "Superroot OK en RAM: {count} flags a 0; {probes} probes reales OK; grsec_lock=1.",
+
+  r161LogSuperrootFail: "Superroot falló: {err}",
+
+  r161ErrPersistStage: "Fallo al preparar bundle persistente en el shell root: {out}",
+
+  r161LogPersistUploaded: "Bundle persistente subido a {path} ({size}, md5 {md5}...)",
+
+  r161ErrPersistUnsupported: "La persistencia automática 16.1 exige objetivo root_method=dev-portal-dcl-ghostlock.",
+
+  r161ErrPersistAsset: "Falta asset del ZIP de la app para persistencia: {file}",
+
+  r161ErrPersistAction: "Falló acción de persistencia: {out}",
+
+  r161LogPersistDisabled: "Persistencia desactivada (hook removido/restaurado).",
+
+  r161LogPersistPurged: "Persistencia eliminada (bundle /nvram/miragem/rootpersist borrado; hook removido).",
+
+  r161LogPersistBuild: "Armando bundle persistente portal161 ({files} archivos, {size}, objetivo {target})...",
+
+  r161LogPersistEnabled: "Root persistente habilitado en hook {hook} ({files} archivos, bundle md5 {md5}...). Boot uid501 -> root_orch3 -> superroot -> handoff, sin portal/contraseña/UAF.",
+
+  r161LogPersistRebootHint: "Persistencia instalada: reinicia la TV para validar el boot automático (root/superroot/manager/SSH suben solos).",
+
+  r161LogPersistFail: "Persistencia falló: {err}",
+
+  r161StateSuperroot: "Superroot automático (srpatch + probes)",
+
+  r161StatePersist: "Root persistente NVRAM/boot",
+
+  r161KvSuperroot: "Superroot (RAM)",
+
+  r161KvSuperrootProbes: "Probes superroot",
+
+  r161KvPersist: "Persistencia NVRAM",
+
+  r161SuperrootOkShort: "OK (verificado)",
+
+  r161SuperrootFailShort: "FALLÓ",
+
+  r161PersistOn: "habilitada (hook NVRAM)",
+
+  r161PersistOff: "deshabilitada",
+
+  r161PersistFailShort: "falló",
+
+  r161PersistLabel: "Instalar root persistente en NVRAM (hook S20nvram_sharedobject; root_orch3+superroot+handoff automáticos en boot)",
+
+  r161PersistDisableBtn: "Desactivar persistencia NVRAM",
+
+  r161SuperrootOkToast: "Superroot activo en RAM (probes OK)",
+
+  r161SuperrootFailToast: "Superroot falló: {err}",
+
+  r161LogSuperrootSummary: "Superroot: {state} · flags={flags} · lock={lock} · probes={probes} {err}",
+
+  r161LogHandoffStatus: "Handoff: manager8090={manager} ssh22={ssh}",
+
+  r161LogHandoffSkipped: "Handoff omitido (checkbox desmarcado).",
+
+  r161LogPersistSkipped: "Persistencia no instalada: {reason}",
+
+  r161PersistNeedsChain: "root/superroot/handoff deben tener éxito",
+
+  r161PersistUnchecked: "checkbox desmarcado",
+
+  r161LogPersistOkUi: "Persistencia habilitada en {hook} ({files} archivos); reboot necesario para validar el boot automático.",
+
+  r161PersistToastOk: "Persistencia habilitada (hook NVRAM; reboot para validar)",
+
+  r161PersistToastFail: "Persistencia falló: {err}",
+
+  r161ConfirmPersistDisable: "¿Desactivar root persistente (quitar/restaurar /nvram/SharedObjectNumPages y ENABLED)? El root RAM actual sigue hasta reboot.",
+
+  r161LogPersistDisableRun: "Desactivando persistencia NVRAM vía shell root...",
+
 };

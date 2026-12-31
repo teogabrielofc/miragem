@@ -448,15 +448,17 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   (`stamp_mode=classic`, `stamp_shift=0`; 23 offsets iguais ao 3930BR 16.0.4
   exceto `rb_erase=0xc0386774` `+0x40`; `task_comm=0x3b8` em
   `root_chain`) para `real_cred/cred=init_cred`, `task->fs=init_fs` e shell
-  root em RAM na porta 23230 (helper com `__per_cpu_offset[0]` lido dinamicamente via GhostLock+uname; MD5 `8d03accf6d2838d10e7471a5bdde01bf`). Validado `read`/`root`/`chroot-escape` na
+  root em RAM na porta 23230 (helper com `__per_cpu_offset[0]` lido dinamicamente via GhostLock+uname; MD5 `fa50f5fdcf99160c1f18ea7dc2ad7b42`). Validado `read`/`root`/`chroot-escape` na
   Express 16.1.4 do proprietário; **superroot em RAM validado em 2026-12-31**
   (`superroot.verified: [mount, proc, dmesg, chmod, mknod, unix, shmat, sysctl]`;
   12 flags zerados via `srpatch step --no-prim`, `grsec_lock` permaneceu 1;
   `sroot_tool` via sysctl dá EPERM) e **handoff manager 8090/SSH 22
   validado em RAM** (`root_chain.handoff_verified: [manager-8090, ssh-22]`);
-  **persistência pós-boot continua bloqueada/fail-closed no 16.1**
-  (`root_persist*.sh` recusam o target.env portal e o boot V2 usa
-  `gx_bind_soft`/ParseJSON UAF corrigido). Requer dev
+  **persistência pós-boot validada no 16.1 via hook NVRAM**
+  (`/nvram/SharedObjectNumPages` → `root_persist/boot.sh` uid 501 →
+  `root_orch3` direto → superroot → handoff; sem portal/senha/UAF) e o
+  mesmo hook continua roteando ParseJSON UAF pré-16.1 via `gx_bind_soft`.
+  Requer dev
   mode + senha do portal + mesma LAN; fail closed em qualquer outro
   modelo/build/kernel; sem flash/MTD/NVRAM/update/reboot. O app Roku detecta o
   alvo patched, bloqueia o caminho ParseJSON/GhostLock antigo e orienta o uso

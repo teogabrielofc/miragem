@@ -46,7 +46,10 @@
 > genérico/`G000X`/`E450AC58R`); o app só gera/instala o env depois de confirmar
 > o modelo específico.
 
-> **Roku OS 16.1.4 / portal DCL (`3930br-16.1.4.1227`): persistência permanece fail-closed.** Em 2026-12-31 o root/superroot/handoff 16.1.4 foram validados em RAM, mas o boot V2 executa `gx_bind_soft esc` (ParseJSON UAF, **corrigido no 16.1**) para recuperar uid 33; não há caminho de boot equivalente via portal DCL sem embutir senha do portal, e `tools/root_persist.sh`/`root_persist_tv.sh` recusam explicitamente `root_method=dev-portal-dcl-ghostlock`/`parsejson_uaf=patched`. Nenhum hook V2 foi instalado no 16.1.4; não reivindicar persistência nesse alvo.
+> **Roku OS 16.1.4 / portal DCL (`3930br-16.1.4.1227`) e ParseJSON UAF: persistência genérica pelo hook NVRAM.** O mecanismo é o mesmo para todos os métodos: `/nvram/SharedObjectNumPages` contém `; /bin/sh /nvram/miragem/rootpersist/boot.sh`; `/etc/init.d/S20nvram_sharedobject` executa `su app -c "shared_object_alloc $SHM_PAGES"` como uid 501, e o `boot.sh` destacado em background escolhe o payload pelo `MODE`/`target.env`:
+> - **portal161** (`root_method=dev-portal-dcl-ghostlock`/`parsejson_uaf=patched`, ex. Express 16.1.4): executa `root_orch3` direto como uid 501 (GhostLock clássico, 15 args + `rootpersist_after.sh`) — **sem** portal, senha ou ParseJSON UAF; o post-script aplica superroot via `srpatch step <flag> --no-prim` + probes reais, restaura flags em falha e sobe manager 8090/SSH 22 via `handoff.sh`. `root_persist.sh`/`root_persist_tv.sh`/`root_persist_boot.sh` roteiam por método e mantêm limite de tentativas/anti-bootloop.
+> - **ParseJSON UAF** (alvos pré-16.1/vulneráveis, ex. H536X): preserva o caminho validado `gx_bind_soft esc` → rootagent → `after_root.sh`; a remoção da rejeição antiga não altera esse fluxo.
+> `disable`/`disable --force`/`purge` (ou o botão/CLI do Studio) removem/restauram o hook (`SharedObjectNumPages.pre`) e o `ENABLED`; reboot limpa root/superroot/manager/SSH de RAM. Validado em reboot real na Express 16.1.4 e com `disable`+reboot limpo em 2026-12-31.
 
 ## 1. Como o mecanismo é detectado (capacidade, não modelo)
 

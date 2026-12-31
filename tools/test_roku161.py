@@ -72,8 +72,9 @@ def test_target_contract():
     assert t["superroot"]["grsec_lock"] == "0xc0765564"
     assert t["superroot"]["lock_optional"] is False
     assert t["superroot"]["verified"] == ["mount", "proc", "dmesg", "chmod", "mknod", "unix", "shmat", "sysctl"]
-    assert t["verified"] == ["read", "root", "chroot-escape", "superroot", "handoff"]
+    assert t["verified"] == ["read", "root", "chroot-escape", "superroot", "handoff", "persistence"]
     assert t["root_chain"]["handoff_verified"] == ["manager-8090", "ssh-22"]
+    assert t["root_chain"]["persistence_verified"] == ["nvram-hook", "root_orch3-boot", "superroot-auto", "handoff-auto"]
     assert t["superroot"]["lock_optional"] is False
     rc = t["root_chain"]
     assert rc["task_comm_offset"] == "0x3b8"
@@ -148,10 +149,15 @@ def test_helper_and_resources():
         assert "\nid=" + TID + "\n" in "\n" + env
         assert "\nroot_method=dev-portal-dcl-ghostlock\n" in env
         assert "\nparsejson_uaf=patched\n" in env
+        assert "\ninit_uts_ns=0xc076b2e0\n" in env and "\ntask_comm_offset=0x3b8\n" in env and "\nroot_port=23230\n" in env
+        for asset in ("data/roku161_root_orch3.arm", "data/root_persist_after_portal.sh", "data/handoff.sh", "data/root_persist_boot.sh", "data/root_persist_tv.sh"):
+            assert asset in names, asset
+        boot_src = z.read("data/root_persist_boot.sh").decode()
+        assert "portal161" in boot_src and "root_orch3" in boot_src and "gx_bind_soft" in boot_src
         tj = json.loads(z.read("data/targets/3930br-16.1.4.1227.json").decode())
         assert tj["id"] == TID and tj["hidden"] is True and tj["experimental"] is True
         assert tj["root_chain"]["helper_md5"] == t["root_chain"]["helper_md5"]
-        assert t["root_chain"]["helper_md5"] == "8d03accf6d2838d10e7471a5bdde01bf"
+        assert t["root_chain"]["helper_md5"] == "fa50f5fdcf99160c1f18ea7dc2ad7b42"
         src_tj = json.loads(rd("apps/miragem-roku/data/targets/3930br-16.1.4.1227.json").decode())
         assert src_tj["root_chain"]["helper_md5"] == t["root_chain"]["helper_md5"]
         brs = z.read("components/MiragemScene.brs").decode()
@@ -184,19 +190,26 @@ def test_build_layout_and_docs():
               "AEH.14E01227A", "117", "uid 33", "GhostLock", "16.1", "refcount", "roString",
               "sem flash", "MTD", "nao validado", "experimental", "Telstra TV 2", "legado",
               "versões antigas", "não é conceitualmente exclusiva", "futuros alvos validados",
-              "sonda", "auto", "pré-16.1", "pre-16.1"):
+              "sonda", "auto", "pré-16.1", "pre-16.1", "persist", "SharedObjectNumPages", "root_orch3"):
         assert s in doc, s
     security = rd("SECURITY.md").decode()
     assert "16.1" in security and "RebeccaSkittles/Telinux" in security
     assert "portal" in security.lower()
     assert "Telstra TV 2" in security and "not conceptually 16.1-only" in security
-    # root_persist nao pode ativar persistencia em alvo portal 16.1
+    # root_persist suporta portal161 (root_orch3/NVRAM hook) E ParseJSON UAF (gx_bind_soft)
     for p in ("tools/root_persist.sh", "tools/root_persist_tv.sh"):
         body = rd(p).decode()
-        assert 'val["root_method"] == "dev-portal-dcl-ghostlock"' in body, p
-        assert 'val["parsejson_uaf"] == "patched"' in body, p
+        assert "alvo portal 16.1 nao suporta persistencia" not in body, p
+    rp = rd("tools/root_persist.sh").decode()
+    assert 'mode="portal161"' in rp and "root_orch3.args" in rp and "rootpersist_after.sh" in rp
+    rtv = rd("tools/root_persist_tv.sh").decode()
+    assert "PORTAL_TARGET" in rtv and 'mode="portal161"' in rtv and "root_orch3.args" in rtv
+    boot = rd("tools/root_persist_boot.sh").decode()
+    assert "portal161" in boot and "root_orch3" in boot and "gx_bind_soft" in boot
+    after = rd("tools/root_persist_after_portal.sh").decode()
+    assert "srpatch" in after and "--no-prim" in after and "kread2" not in after and "handoff.sh" in after
     env_path = os.path.join(ROOT, "apps/miragem-roku/data/targets/3930br-16.1.4.1227.env")
-    # validate_target_env do root_persist.sh rejeita o env 16.1
+    # validate_target_env do root_persist.sh agora aceita o env 16.1 (persistencia via NVRAM hook)
     script = (
         "cd %s\n"
         "source tools/root_persist.sh help >/dev/null 2>&1 || true\n"
@@ -205,12 +218,34 @@ def test_build_layout_and_docs():
         "exit $rc\n"
     ) % (json.dumps(ROOT), json.dumps(env_path))
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-    assert r.returncode != 0, "root_persist.sh aceitou target.env portal 16.1"
-    # e aceita um env normal (H536X 15.3.4) como sanity
+    assert r.returncode == 0, "root_persist.sh rejeitou target.env portal 16.1 (deveria aceitar via NVRAM hook)"
+    # e continua aceitando env ParseJSON/H536X 15.3.4 (nao quebrar metodo antigo)
     env_ok = os.path.join(ROOT, "apps/miragem-roku/data/targets/h536x-15.3.4.2402.env")
     script_ok = script.replace(json.dumps(env_path), json.dumps(env_ok)).replace("4.9.185-grsec AEH.14E01227A_@20261223_21:29", "4.9.118 DDG.34E02402A_@20260822_18:59")
     r2 = subprocess.run(["bash", "-c", script_ok], capture_output=True, text=True)
     assert r2.returncode == 0, (r2.stdout, r2.stderr)
+    # root_persist.sh build_bundle portal161 gera MODE/root_orch3.args/boot.sh e preserva H536X
+    with tempfile.TemporaryDirectory() as td:
+        wrapper = os.path.join(ROOT, "tools", ".tmp_test_roku161_bundle_%d.sh" % os.getpid())
+        out = os.path.join(td, "portal")
+        open(wrapper, "w").write(
+            "#!/usr/bin/env bash\nset -u\ncd %s\nsource tools/root_persist.sh help >/dev/null 2>&1 || true\n"
+            "ZIP=\"$MIRAGEM_APP_ZIP\"; build_bundle \"$ROOT_OUT\"\n" % json.dumps(ROOT))
+        envp = dict(os.environ, MIRAGEM_APP_ZIP=os.path.join(ROOT, "apps/miragem-roku/dist/miragem-roku.zip"),
+                    MIRAGEM_TARGET_ENV_OVERRIDE=env_path, MIRAGEM_TV_KERNEL="4.9.185-grsec",
+                    MIRAGEM_TV_BUILDINFO="AEH.14E01227A_@20261223_21:29", ROOT_OUT=out)
+        try:
+            rb = subprocess.run(["bash", wrapper], env=envp, capture_output=True, text=True)
+        finally:
+            try: os.remove(wrapper)
+            except OSError: pass
+        assert rb.returncode == 0, (rb.stdout, rb.stderr)
+        assert open(os.path.join(out, "MODE")).read().strip() == "portal161"
+        assert os.path.isfile(os.path.join(out, "appx", "root_orch3"))
+        args = open(os.path.join(out, "appx", "root_orch3.args")).read().strip().split()
+        assert len(args) == 15 and args[0] == "0xc0771c24" and args[3] == "0xc076b2e0" and args[13] == "0x3b8" and args[14] == "23230", args
+        assert "portal161" in open(os.path.join(out, "boot.sh")).read()
+        assert os.path.isfile(os.path.join(out, "appx", "rootpersist_after.sh"))
     # target_config.h aceita o env 16.1 (estrutura valida; app nao executa GhostLock)
     cc = None
     for c in ("gcc", "cc"):
@@ -243,7 +278,7 @@ def main():
     test_target_contract()
     test_helper_and_resources()
     test_build_layout_and_docs()
-    print("OK: alvo 16.1.4.1227, portal DCL/handoff resources, build/app sync e bloqueio de persistencia")
+    print("OK: alvo 16.1.4.1227, portal DCL/handoff/auto-superroot, persistencia NVRAM portal161+ParseJSON e build/app sync")
 
 
 if __name__ == "__main__":

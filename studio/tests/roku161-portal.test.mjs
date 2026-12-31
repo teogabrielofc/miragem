@@ -13,7 +13,7 @@ import {
   DCL_MAX_SUFFIX, ROKU161_ROOT_METHOD, ROKU161_TARGET_ID,
   buildDclCommandSuffix, buildPlaceholderDclZip, buildDclZip, parseDclPortalMessages,
   matchRoku161Device, roku161RootArgs, verifyRoku161Helper, validatePortalRootTarget,
-  buildRoku161HandoffZip, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp,
+  buildRoku161HandoffZip, runRoku161PortalRoot, runRoku161ManagerHandoff, runRoku161Persistence, extractZipEntry, cleanupRoku161Temp,
   evaluatePortalRouting, runPortalDclProbe, PORTAL_PROBE_COMMANDS,
   PortalDclSession, uploadDclArchive, runDclCommand, rootShellExec,
 } from '../www/core/portal_dcl.js';
@@ -69,6 +69,8 @@ async function createMockRoku161() {
     nonce: 'nonce-161', authFailures: 0, installs: [], commands: [], files: new Map(), virtual: new Map(),
     rootReady: false, rootArgs: '', handoffRan: false, cleanupRan: false, rootPort: 0,
     out: '', managerProbeCalls: 0,
+    rootCmds: [], srpatchSteps: [], srpatchWrites: [], srpatchRestores: 0, srpatchProbe: false, failStep: null,
+    rpB64: '', rpInstalls: 0, rpDisables: 0,
   };
   // fake root shell TCP server on ephemeral port
   const rootServer = net.createServer((sock) => {
@@ -77,8 +79,49 @@ async function createMockRoku161() {
       buf += d.toString('utf8');
       if (!buf.includes('exit')) return;
       let reply = '';
+      state.rootCmds.push(buf);
+      const applyFlags = ['chroot_caps','chroot_deny_mount','chroot_deny_sysctl','chroot_deny_chmod','chroot_deny_chroot','chroot_deny_mknod','chroot_deny_unix','chroot_deny_shmat','chroot_enforce_chdir','chroot_restrict_nice','chroot_deny_bad_rename','chroot_findtask'];
+      const stepM = /srpatch step ([a-z0-9_]+) --no-prim/.exec(buf);
+      const chunkM = /printf '%s' '([A-Za-z0-9+/=]+)' \| busybox base64 -d >> \/tmp\/rp-bundle\.zip/.exec(buf);
       if (buf.includes('id 2>&1')) reply = 'uid=0(root) gid=0(root) groups=0(root)\n';
       else if (buf.includes('uname -r')) reply = 'Linux version 4.9.185-grsec (builder@host) #1 SMP PREEMPT Wed Dec 23 21:29:10 UTC 2026 armv7l\n';
+      else if (chunkM) { state.rpB64 += chunkM[1]; reply = 'ok\n'; }
+      else if (buf.includes('md5sum /tmp/rp-bundle.zip')) reply = `${md5(Buffer.from(state.rpB64, 'base64'))}  /tmp/rp-bundle.zip\n`;
+      else if (buf.includes('SRPATCH_STAGED')) reply = 'SRPATCH_STAGED\n';
+      else if (stepM) {
+        const flag = stepM[1];
+        state.srpatchSteps.push(flag);
+        if (state.failStep === flag) reply = `[step] FALHOU: ${flag} continua 1\nRC=1\nVAL=1\n`;
+        else {
+          const extra = flag === 'chroot_deny_unix' ? '[probe] unix bind        = 0 (ok)\n[probe] unix connect     = 0 (ok)\n'
+            : flag === 'chroot_deny_shmat' ? '[probe] shmget           = 65538 (ok)\n[probe] shmat            = ok (-)\n'
+            : flag === 'chroot_deny_chmod' ? '[probe] chmod(0777)      = 0 (ok)\n'
+            : flag === 'chroot_deny_mknod' ? '[probe] mknod(c 1 3)     = 0 (ok)\n'
+            : flag === 'chroot_caps' ? '[probe] klogctl(READ_ALL) = 100 (ok)\n' : '';
+          reply = `[step] OK: ${flag} = 0\n${extra}RC=0\nVAL=0\n`;
+        }
+      }
+      else if (buf.includes('srpatch probe')) {
+        state.srpatchProbe = true;
+        reply = '[probe:geral]\n[probe] klogctl(READ_ALL) = 100 (ok)\n[probe] mount(tmpfs)     = 0 (ok)\n[probe] umount           = 0 (ok)\n[probe] mount(proc)      = 0 (ok)\n[probe] /tmp/p2 pids     = 10\n[probe] umount(proc)     = 0 (ok)\n';
+      }
+      else if (buf.includes('srpatch restore')) {
+        state.srpatchRestores++;
+        reply = '[sysctl] restaurado\nRC=0\n';
+      }
+      else if (buf.includes('RB_DONE')) reply = applyFlags.map((f) => `${f}=1`).join('\n') + '\nRB_DONE\n';
+      else if (/srpatch w [0-9a-fx]+ 1/.test(buf)) {
+        state.srpatchWrites.push(buf);
+        reply = '[w] 0x00000000 <- 0x00000009 rc=0\nRC=0\nVAL=1\n';
+      }
+      else if (buf.includes('PROBE_CHMOD_RC')) reply = 'PROBE_CHMOD_RC=0\nPROBE_MKNOD_RC=0\nPROBE_SYSCTL_RC=0\nPROBE_DMESG_RC=0\nPROBE_MOUNT_RC=0\nPROBE_PROC_RC=0\n';
+      else if (buf.includes('grsec_lock=') && buf.includes('for f in')) reply = applyFlags.map((f) => `${f}=0`).join('\n') + '\ngrsec_lock=1\nRC=0\n';
+      else if (buf.includes('HOOK_MECH_OK')) reply = 'HOOK_MECH_OK\n';
+      else if (buf.includes('RP_PREP')) reply = 'RP_PREP had=0\n';
+      else if (buf.includes('RP_INSTALLED')) reply = 'RP_INSTALLED\n';
+      else if (buf.includes('RP_ENABLED')) { state.rpInstalls++; reply = 'RP_ENABLED\n'; }
+      else if (buf.includes('RP_DISABLED')) { state.rpDisables++; reply = 'RP_DISABLED\n'; }
+      else if (buf.includes('RP_PURGED')) { state.rpDisables++; reply = 'RP_PURGED\n'; }
       else if (buf.includes('handoff.sh')) { state.handoffRan = true; reply = 'DONE\n'; }
       else if (buf.includes('CLEANED')) { state.cleanupRan = true; reply = 'CLEANED\n'; }
       else reply = 'ok\n';
@@ -199,9 +242,10 @@ test('16.1 target: hidden/experimental/unofficial, exact model/build/kernel gate
   assert.equal(t161.offsets._stext, '0xc02081c0'); assert.equal(t161.offsets.task_fs, '0x468');
   assert.equal(t161.root_chain.init_uts_ns, '0xc076b2e0'); assert.equal(t161.root_chain.v_rq, '0xdfb2e324');
   assert.equal(t161.root_chain.task_comm_offset, '0x3b8');
-  assert.deepEqual(t161.verified, ['read', 'root', 'chroot-escape', 'superroot', 'handoff']);
+  assert.deepEqual(t161.verified, ['read', 'root', 'chroot-escape', 'superroot', 'handoff', 'persistence']);
   assert.deepEqual(t161.superroot.verified, ['mount', 'proc', 'dmesg', 'chmod', 'mknod', 'unix', 'shmat', 'sysctl']);
   assert.deepEqual(t161.root_chain.handoff_verified, ['manager-8090', 'ssh-22']);
+  assert.deepEqual(t161.root_chain.persistence_verified, ['nvram-hook', 'root_orch3-boot', 'superroot-auto', 'handoff-auto']);
   assert.equal(validateDerivedTarget(t161).ok, true);
   const envText = targetEnvFromTarget(t161);
   assert.match(envText, /^root_method=dev-portal-dcl-ghostlock$/m);
@@ -567,4 +611,92 @@ test('alvo derivado/nao validado: root fail-closed sem opt-in e com campos TODO;
   assert.equal(partial.readiness.ok, false);
   assert.ok(partial.readiness.missing.includes('root_chain.init_uts_ns'));
   assert.ok(partial.readiness.missing.includes('root_chain.task_comm_offset'));
+});
+
+
+test('16.1 automatico: root -> superroot (12 flags via srpatch step --no-prim + probes) no mock + rollback em falha', async () => {
+  const mock = await createMockRoku161();
+  const target = cloneTarget({ root_chain: { ...cloneTarget().root_chain, root_port: mock.state.rootPort } });
+  const device = { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A' };
+  const transport = nodeTransport();
+  const helperBytes = read('studio/www/resources/roku161_root_orch3.arm');
+  const srpatchBytes = read('apps/miragem-roku/bin/srpatch');
+  try {
+    const res = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device, kernelsDoc: { targets: [target] },
+      helperBytes, srpatchBytes,
+    });
+    assert.equal(res.ok, true, res.error);
+    assert.equal(res.rootVerified, true); assert.equal(res.targetVerified, true);
+    assert.ok(res.superroot, 'superroot result');
+    assert.equal(res.superroot.ok, true, res.superroot.error);
+    assert.equal(res.superroot.verified, true); assert.equal(res.superrootVerified, true);
+    const pref = ['chroot_findtask','chroot_deny_unix','chroot_deny_mount','chroot_deny_shmat','chroot_deny_chroot','chroot_enforce_chdir','chroot_deny_chmod','chroot_deny_mknod','chroot_restrict_nice','chroot_deny_bad_rename','chroot_caps','chroot_deny_sysctl'];
+    assert.deepEqual(res.superroot.applied, pref);
+    assert.equal(res.superroot.lock, '1');
+    assert.equal(res.superroot.probeResults.length, 10);
+    assert.ok(res.superroot.probeResults.every((x) => x.ok), JSON.stringify(res.superroot.probeResults));
+    assert.deepEqual(mock.state.srpatchSteps, pref);
+    assert.equal(mock.state.srpatchProbe, true);
+    const cmds = mock.state.rootCmds.join('\n');
+    assert.ok(!/--dry\b/.test(cmds), 'nunca usar --dry');
+    assert.ok(!/kread2|\/srpatch r\b/.test(cmds), 'nunca usar kread2');
+    assert.ok(!/sroot_tool/.test(cmds), 'nunca usar sroot_tool sysctl');
+    assert.ok(!/killall .*srpatch/.test(cmds), 'nao matar roles do srpatch');
+    for (const flag of target.superroot.apply) assert.ok(cmds.includes(`srpatch step ${flag} --no-prim`), flag);
+    // ZIP do root inclui s/e (srpatch + target.env) para o superroot automatico
+    const first = mock.state.installs[0];
+    const z = unzipSync(new Uint8Array(mock.state.files.get(first.suffix)));
+    assert.ok(z.s && z.e && z.p && z.r);
+    assert.match(utf8Decode(z.e), /^root_method=dev-portal-dcl-ghostlock$/m);
+    assert.match(utf8Decode(z.e), /^init_uts_ns=/m);
+  } finally { await mock.close(); }
+
+  // Falha em um flag: rollback via srpatch w ... 1 e nao se declara verificado
+  const mock2 = await createMockRoku161();
+  mock2.state.failStep = 'chroot_deny_chmod';
+  const target2 = cloneTarget({ root_chain: { ...cloneTarget().root_chain, root_port: mock2.state.rootPort } });
+  try {
+    const res2 = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock2.portalPort, password: pass, device, kernelsDoc: { targets: [target2] },
+      helperBytes, srpatchBytes,
+    });
+    assert.equal(res2.root, true); assert.equal(res2.ok, true);
+    assert.ok(res2.superroot);
+    assert.equal(res2.superroot.ok, false); assert.equal(res2.superroot.verified, false);
+    assert.equal(res2.superrootVerified, false);
+    assert.ok(res2.superroot.rollback && res2.superroot.rollback.restored.length > 0, JSON.stringify(res2.superroot.rollback));
+    assert.equal(mock2.state.srpatchRestores, 1);
+    assert.equal(mock2.state.srpatchWrites.length, 0, 'rollback nunca usa srpatch w 1 (side-effect GhostLock)');
+    assert.match(res2.superroot.error, /chroot_deny_chmod|Superroot/i);
+  } finally { await mock2.close(); }
+});
+
+test('persistencia automatica 16.1: bundle portal161 + hook NVRAM enable/disable no mock', async () => {
+  const mock = await createMockRoku161();
+  const target = cloneTarget({ root_chain: { ...cloneTarget().root_chain, root_port: mock.state.rootPort } });
+  const transport = nodeTransport();
+  const helperBytes = read('studio/www/resources/roku161_root_orch3.arm');
+  const srpatchBytes = read('apps/miragem-roku/bin/srpatch');
+  const appZip = read('apps/miragem-roku/dist/miragem-roku.zip');
+  const handoffScript = read('studio/www/resources/roku161_handoff.sh');
+  try {
+    const res = await runRoku161Persistence(transport, {
+      host: '127.0.0.1', rootPort: mock.state.rootPort, target, helperBytes, srpatchBytes,
+      appZipBytes: appZip, handoffScript, action: 'enable',
+    });
+    assert.equal(res.ok, true, res.error);
+    assert.equal(res.enabled, true);
+    assert.equal(res.files > 30, true);
+    assert.equal(mock.state.rpInstalls, 1);
+    const cmds = mock.state.rootCmds.filter((c) => !c.includes('base64 -d >> /tmp/rp-bundle.zip')).join('\n');
+    assert.ok(cmds.includes('/etc/init.d/S20nvram_sharedobject'));
+    assert.ok(cmds.includes('/nvram/SharedObjectNumPages'));
+    assert.ok(cmds.includes('RP_ENABLED'));
+    assert.ok(!/update\.roku|mtd|bootloader/.test(cmds));
+    const dis = await runRoku161Persistence(transport, { host: '127.0.0.1', rootPort: mock.state.rootPort, action: 'disable' });
+    assert.equal(dis.ok, true, dis.error);
+    assert.equal(dis.enabled, false);
+    assert.equal(mock.state.rpDisables, 1);
+  } finally { await mock.close(); }
 });

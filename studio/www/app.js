@@ -5,7 +5,7 @@ import { base64ToBytes, bytesToBase64, utf8Encode, utf8Decode, md5, formatBytes 
 import { getDeviceInfo, getApps, getActiveApp, ecpKeypress, ecpLaunch, maskSerial, isEcpForbidden } from './core/ecp.js';
 import { probeDevice, rebuildChecks, scanSubnet, deriveSubnet, DEFAULT_PORTS, managerUrl, listApps } from './core/discovery.js';
 import { installZipViaPortal } from './core/portal.js';
-import { evaluatePortalRouting, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp, runPortalDclProbe, validatePortalRootTarget } from './core/portal_dcl.js';
+import { evaluatePortalRouting, runRoku161PortalRoot, runRoku161ManagerHandoff, runRoku161Persistence, cleanupRoku161Temp, runPortalDclProbe, validatePortalRootTarget, extractZipEntry } from './core/portal_dcl.js';
 import { downloadOfficialFirmware, analyzeFirmwareBytes, derivePortalTargetFromAnalysis, summarizeFirmwareAnalysis, normalizeBuildNumber, firmwareUrlForBuild } from './core/firmware.js';
 import { getManagerStatus, getSuperroot, getSysinfo, getDiag, pollManagerStatus, getPersistence } from './core/manager.js';
 import { U501Client, collectViaU501, dumpMtdReadonly } from './core/u501.js';
@@ -68,7 +68,7 @@ const state = {
   zip: null,
   installController: null,
   lastInstallResult: null,
-  r161: { running: false, deriving: false, tags: [], target: null, targetVerified: false, rootPort: 0, rootVerified: false, kernelOutput: '', phase: 'idle', handoff: null, probe: null, derived: null },
+  r161: { running: false, deriving: false, tags: [], target: null, targetVerified: false, rootPort: 0, rootVerified: false, kernelOutput: '', phase: 'idle', handoff: null, superroot: null, superrootVerified: false, persistence: null, probe: null, derived: null },
   lastR161Tags: [],
   methodRouting: null,
   collection: null,
@@ -870,7 +870,7 @@ function applyMethodRouting(meta = null) {
 }
 const R161_PHASE_KEYS = {
   idle: 'r161StateIdle', portal: 'r161StatePortal', root: 'r161StateRoot', verify: 'r161StateVerify',
-  handoff: 'r161StateHandoff', done: 'r161StateDone',
+  superroot: 'r161StateSuperroot', handoff: 'r161StateHandoff', persist: 'r161StatePersist', done: 'r161StateDone',
 };
 function r161DeviceMeta() {
   const s = state.device?.summary || {};
@@ -895,7 +895,7 @@ function setR161Phase(phase) {
 function renderR161Status() {
   const stages = $('r161-stages');
   if (!stages) return;
-  const order = ['portal', 'root', 'verify', 'handoff', 'done'];
+  const order = ['portal', 'root', 'verify', 'superroot', 'handoff', 'persist', 'done'];
   const cur = state.r161.phase || 'idle';
   stages.innerHTML = order.map((k) => {
     let cls = 'stage';
@@ -947,6 +947,9 @@ function renderR161Status() {
       ...derivedRows,
       kv(t('r161KvProbe'), probeText, probe ? (probe.ok && probe.uid33 ? 'ok' : 'warn') : ''),
       kv(t('r161KvRootShell'), state.r161.rootVerified ? `tcp/${state.r161.rootPort} · uid=0` : '—', state.r161.rootVerified ? 'ok' : ''),
+      kv(t('r161KvSuperroot'), state.r161.superroot ? `${state.r161.superroot.ok ? t('r161SuperrootOkShort') : t('r161SuperrootFailShort')} · flags ${(state.r161.superroot.applied || []).length}/${(state.r161.target?.superroot?.apply || tgt?.superroot?.apply || []).length} · lock=${state.r161.superroot.lock ?? '?'}` : '—', state.r161.superroot ? (state.r161.superroot.ok ? 'ok' : 'err') : ''),
+      kv(t('r161KvSuperrootProbes'), state.r161.superroot?.probeResults?.length ? state.r161.superroot.probeResults.map((x) => `${x.name}=${x.ok ? 'OK' : 'FAIL'}`).join(' ') : '—', state.r161.superroot?.verified ? 'ok' : 'warn', 'wide'),
+      kv(t('r161KvPersist'), state.r161.persistence ? `${state.r161.persistence.ok ? (state.r161.persistence.enabled ? t('r161PersistOn') : t('r161PersistOff')) : t('r161PersistFailShort')} · hook=${state.r161.persistence.hook || '—'}` : '—', state.r161.persistence ? (state.r161.persistence.ok && state.r161.persistence.enabled ? 'ok' : 'warn') : '', 'wide'),
       kv(t('r161KvManager'), state.device?.summary?.managerOnline ? t('bOn') : t('bOff')),
       kv(t('r161KvSsh'), state.device?.summary?.sshOpen ? t('bOpen') : t('bClosed')),
       kv(t('r161KvKernel'), state.r161.kernelOutput || (gate.ok ? tgt.kernel : '—')),
@@ -973,6 +976,8 @@ function renderR161Status() {
   const deriveFileBtn = $('btn-r161-derive-file');
   if (deriveFileBtn) deriveFileBtn.disabled = !!(state.r161.running || state.r161.deriving);
   const allowBox = $('r161-allow-unvalidated');
+  const persistBtn = $('btn-r161-persist-disable');
+  if (persistBtn) persistBtn.disabled = !!(state.r161.running || state.r161.deriving);
   const derivedBtn = $('btn-r161-root-derived');
   if (derivedBtn) {
     const allow = !!(allowBox && allowBox.checked);
@@ -1041,7 +1046,8 @@ async function executeR161Root(target, useDerived) {
   const prevDerived = state.r161.derived;
   state.r161 = {
     running: true, deriving: false, tags: [], target, targetVerified: false, rootPort: 0, rootVerified: false,
-    kernelOutput: '', phase: 'portal', handoff: null, probe: null, derived: prevDerived,
+    kernelOutput: '', phase: 'portal', handoff: null, superroot: null, superrootVerified: false, persistence: null,
+    probe: null, derived: prevDerived,
   };
   state.lastR161Tags = [];
   $('r161-log').textContent = '';
@@ -1050,17 +1056,29 @@ async function executeR161Root(target, useDerived) {
   try {
     const hr = await transport.readResource('roku161_root_orch3.arm');
     const helperBytes = base64ToBytes(hr.base64);
+    const zipR = await transport.readResource(MIRAGEM_ZIP_NAME);
+    const appZipBytes = base64ToBytes(zipR.base64);
+    const srpatchBytes = extractZipEntry(appZipBytes, 'bin/srpatch');
+    if (!srpatchBytes) throw new Error(t('r161ErrSuperrootMissing'));
     const rootRes = await runRoku161PortalRoot(transport, {
       host: ip, password: pass, username: state.digestUser, device: r161DeviceMeta(), kernelsDoc: state.kernelsDoc,
-      helperBytes, derivedTarget: useDerived ? target : null,
+      helperBytes, srpatchBytes, applySuperroot: true,
+      derivedTarget: useDerived ? target : null,
       allowUnvalidated: useDerived, confirmUnvalidated: useDerived,
       onLog: (m, lv) => rlog(m, lv || 'info'),
-      onStage: (st) => { if (st === 'root_done') setR161Phase('done'); else if (st === 'verify') setR161Phase('verify'); else if (st === 'root') setR161Phase('root'); else if (st === 'portal') setR161Phase('portal'); },
+      onStage: (st) => {
+        if (st === 'superroot' || st === 'superroot_done') setR161Phase('superroot');
+        else if (st === 'verify' || st === 'root_done') setR161Phase('verify');
+        else if (st === 'root') setR161Phase('root');
+        else if (st === 'portal') setR161Phase('portal');
+      },
     });
     state.r161.rootVerified = !!rootRes.rootVerified;
     state.r161.targetVerified = !!rootRes.targetVerified;
     state.r161.rootPort = rootRes.rootPort || 0;
     state.r161.kernelOutput = rootRes.kernelOutput || '';
+    state.r161.superroot = rootRes.superroot || null;
+    state.r161.superrootVerified = !!rootRes.superrootVerified;
     state.r161.tags.push(...(rootRes.tempTags || []));
     state.lastR161Tags = state.r161.tags.slice();
     if (!rootRes.ok) {
@@ -1068,23 +1086,32 @@ async function executeR161Root(target, useDerived) {
       state.r161.phase = state.r161.rootVerified ? 'verify' : 'idle';
       return;
     }
+    if (rootRes.superroot) {
+      const sr = rootRes.superroot;
+      const pr = (sr.probeResults || []).map((x) => `${x.name}=${x.ok ? 'OK' : 'FAIL'}`).join(' ');
+      rlog(t('r161LogSuperrootSummary', { state: sr.ok ? 'OK' : 'FAIL', flags: (sr.applied || []).length, lock: sr.lock ?? '?', probes: pr || '—', err: sr.error || '' }), sr.ok ? 'ok' : 'error');
+      if (!sr.ok) { toast(t('r161SuperrootFailToast', { err: sr.error || '?' }), 'err'); }
+      else toast(t('r161SuperrootOkToast'), 'ok');
+    }
     rlog(t('r161LogDone'), 'ok'); toast(t('r161RootOkToast'), 'ok');
     state.r161.phase = 'done';
+    const handoffScript = utf8Decode(base64ToBytes((await transport.readResource('roku161_handoff.sh')).base64));
+    let handoffOk = true;
     if ($('r161-handoff')?.checked !== false) {
       try {
         setR161Phase('handoff');
-        const zipR = await transport.readResource(MIRAGEM_ZIP_NAME);
-        const hsR = await transport.readResource('roku161_handoff.sh');
         const hRes = await runRoku161ManagerHandoff(transport, {
           host: ip, password: pass, username: state.digestUser, target, rootPort: state.r161.rootPort,
-          appZipBytes: base64ToBytes(zipR.base64), handoffScript: utf8Decode(base64ToBytes(hsR.base64)),
+          appZipBytes, handoffScript,
           tempTags: state.r161.tags, onLog: (m, lv) => rlog(m, lv || 'info'),
           onStage: (st) => { if (st === 'handoff') setR161Phase('handoff'); },
           managerProbe: () => getManagerStatus(transport, ip, { port: 8090, timeoutMs: 2500 }),
         });
         state.r161.handoff = hRes;
+        handoffOk = !!hRes.ok;
         state.r161.tags.push(...(hRes.tags || []));
         state.lastR161Tags = state.r161.tags.slice();
+        rlog(t('r161LogHandoffStatus', { manager: hRes.managerOnline ? 'online' : 'offline', ssh: hRes.sshOpen ? 'open' : 'closed' }), hRes.ok ? 'ok' : 'warn');
         if (hRes.ok) {
           if (!state.device) state.device = { host: ip, summary: {}, checks: [], shells: {} };
           if (state.device.summary) Object.assign(state.device.summary, { online: true, root: true, managerOnline: true, rootShellAvailable: true });
@@ -1092,9 +1119,26 @@ async function executeR161Root(target, useDerived) {
           toast(t('r161HandoffOkToast'), 'ok');
           renderManager();
         }
-      } catch (e) { rlog(t('r161LogError', { err: e.message || e }), 'warn'); }
+      } catch (e) { rlog(t('r161LogError', { err: e.message || e }), 'warn'); handoffOk = false; }
       state.r161.phase = 'done';
-    }
+    } else rlog(t('r161LogHandoffSkipped'), 'dim');
+    if ($('r161-persist')?.checked !== false) {
+      const canPersist = rootRes.ok && (!rootRes.superroot || rootRes.superroot.ok) && handoffOk;
+      if (!canPersist) {
+        rlog(t('r161LogPersistSkipped', { reason: t('r161PersistNeedsChain') }), 'warn');
+      } else {
+        setR161Phase('persist');
+        const pRes = await runRoku161Persistence(transport, {
+          host: ip, rootPort: state.r161.rootPort, target, helperBytes, srpatchBytes, appZipBytes, handoffScript,
+          action: 'enable', onLog: (m, lv) => rlog(m, lv || 'info'),
+        });
+        state.r161.persistence = pRes;
+        if (pRes.ok) { rlog(t('r161LogPersistOkUi', { hook: pRes.hook || '/nvram/SharedObjectNumPages', files: pRes.files }), 'ok'); toast(t('r161PersistToastOk'), 'ok'); }
+        else { rlog(t('r161LogPersistFail', { err: pRes.error || '?' }), 'error'); toast(t('r161PersistToastFail', { err: pRes.error || '?' }), 'err'); }
+      }
+      state.r161.phase = 'done';
+    } else rlog(t('r161LogPersistSkipped', { reason: t('r161PersistUnchecked') }), 'dim');
+    renderR161Status();
   } catch (e) {
     rlog(t('r161LogFail', { err: e.message || e }), 'error'); toast(t('r161RootFailToast', { err: e.message || e }), 'err');
   } finally {
@@ -1105,6 +1149,19 @@ async function executeR161Root(target, useDerived) {
     renderR161Status();
   }
 }
+async function r161PersistDisable() {
+  if (state.r161.running || state.r161.deriving) return;
+  const ip = $('ip-input').value.trim() || state.ip;
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) { toast(t('installInvalidIpToast'), 'err'); return; }
+  if (!confirm(t('r161ConfirmPersistDisable'))) return;
+  rlog(t('r161LogPersistDisableRun'), 'info');
+  const pRes = await runRoku161Persistence(transport, { host: ip, rootPort: state.r161.rootPort || 23230, action: 'disable', onLog: (m, lv) => rlog(m, lv || 'info') });
+  state.r161.persistence = pRes;
+  if (pRes.ok) { rlog(t('r161LogPersistDisabled'), 'ok'); toast(t('r161LogPersistDisabled'), 'ok'); }
+  else { rlog(t('r161LogPersistFail', { err: pRes.error || '?' }), 'error'); toast(t('r161PersistToastFail', { err: pRes.error || '?' }), 'err'); }
+  renderR161Status();
+}
+
 async function runRoku161() {
   if (state.r161.running || state.r161.deriving) return;
   const ip = $('ip-input').value.trim() || state.ip;
@@ -2156,6 +2213,7 @@ function bind() {
   if ($('btn-r161-derive-file')) $('btn-r161-derive-file').onclick = () => deriveR161(true);
   if ($('btn-r161-root-derived')) $('btn-r161-root-derived').onclick = runRoku161DerivedRoot;
   if ($('r161-allow-unvalidated')) $('r161-allow-unvalidated').onchange = () => renderR161Status();
+  if ($('btn-r161-persist-disable')) $('btn-r161-persist-disable').onclick = r161PersistDisable;
   if ($('btn-r161-probe')) $('btn-r161-probe').onclick = runR161Probe;
   if ($('btn-r161-cleanup')) $('btn-r161-cleanup').onclick = r161Cleanup;
   if ($('btn-clear-r161-log')) $('btn-clear-r161-log').onclick = () => clearSectionLog('r161-log');

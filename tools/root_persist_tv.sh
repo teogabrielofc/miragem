@@ -210,7 +210,6 @@ validate_target_env_file() {
         if (val["kernel"] != kr) exit 1
         if (val["supported"] != "1") exit 1
         if (val["format"] != "1") exit 1
-        if (val["root_method"] == "dev-portal-dcl-ghostlock" || val["parsejson_uaf"] == "patched") { print "alvo portal 16.1 nao suporta persistencia V2"; exit 1 }
         if (tolower(val["arch"]) !~ /arm/) exit 1
         suf = val["build_suffix"]; bld = val["build"]
         if (suf == "" && bld != "") { n = split(bld, a, "."); suf = a[n] }
@@ -295,10 +294,14 @@ PAYLOAD_RUNTIME=0
 TARGET_ID=""
 TARGET_JSON_OK=0
 TARGET_JSON_RT=""
+ROOT_METHOD=""; PARSEJSON_UAF=""; PORTAL_TARGET=0
 if target_env_file; then
     if validate_target_env_file "$TARGET_ENV_TMP"; then
         PAYLOAD_RUNTIME=1
         TARGET_ID=$(sed -n 's/^id=//p' "$TARGET_ENV_TMP" 2>/dev/null | head -n 1 | tr -d ' \r\n')
+        ROOT_METHOD=$(sed -n 's/^root_method=//p' "$TARGET_ENV_TMP" 2>/dev/null | head -n 1 | tr -d ' \r\n')
+        PARSEJSON_UAF=$(sed -n 's/^parsejson_uaf=//p' "$TARGET_ENV_TMP" 2>/dev/null | head -n 1 | tr -d ' \r\n')
+        if [ "$ROOT_METHOD" = "dev-portal-dcl-ghostlock" ] || [ "$PARSEJSON_UAF" = "patched" ]; then PORTAL_TARGET=1; fi
     fi
 fi
 [ -n "$TARGET_ENV_TMP" ] && case "$TARGET_ENV_TMP" in /tmp/miragem/rp-target-$$.env) rm -f "$TARGET_ENV_TMP" ;; esac
@@ -339,6 +342,11 @@ elif [ "$TARGET_VALIDATED" = 1 ]; then
     CAP_STATE="validated"
     CAP_REASON=""
     TARGET_ID="h536x-15.0.4.5537"
+elif [ "$PAYLOAD_RUNTIME" = 1 ] && [ "$TARGET_JSON_OK" = 1 ] && [ "$PORTAL_TARGET" = 1 ]; then
+    PAYLOAD=1
+    TARGET_SOURCE="portal161-root_orch3"
+    CAP_STATE="experimental"
+    CAP_REASON="16.1 portal/patched: persistencia via hook NVRAM + root_orch3 (sem ParseJSON UAF/portal no boot)"
 elif [ "$PAYLOAD_RUNTIME" = 1 ] && [ "$TARGET_JSON_OK" = 1 ]; then
     PAYLOAD=1
     TARGET_SOURCE="runtime-target.env"
@@ -389,14 +397,14 @@ if [ "$CAN_ENABLE" = 0 ] && [ "$ROOT_NOW" = 0 ] && [ -z "$REASON" ]; then REASON
 emit_status() {
     extra="${1:-}"
     [ -n "$extra" ] || extra=""
-    printf '{"ok":true,"action":"%s","capability":{"mechanism_present":%s,"target_validated":%s,"payload_available":%s,"payload_source":"%s","state":"%s","target_id":"%s","kernel":"%s","build_info":"%s","init_script":"%s","hook_path":"%s","reason":"%s","s20":%s,"s20_hook":%s,"s20_alloc":%s,"nvram_rw":%s,"nvram_yaffs":%s,"busybox":%s,"busybox_setsid":%s,"su_app":%s,"start_app":%s},"mechanism_present":%s,"target_validated":%s,"payload_available":%s,"state":"%s","target_id":"%s","kernel":"%s","build_info":"%s","init_script":"%s","hook_path":"%s","reason":"%s","root":%s,"can_enable":%s,"hook":"%s","enabled_file":%s,"attempts":%s,"staged":%s,"manifest_ok":%s,"files":%s,"persist_state":"%s","target_source":"%s","privacy":{"installed":%s,"enabled":"%s"}%s}\n' \
+    printf '{"ok":true,"action":"%s","capability":{"mechanism_present":%s,"target_validated":%s,"payload_available":%s,"payload_source":"%s","state":"%s","target_id":"%s","kernel":"%s","build_info":"%s","init_script":"%s","hook_path":"%s","reason":"%s","s20":%s,"s20_hook":%s,"s20_alloc":%s,"nvram_rw":%s,"nvram_yaffs":%s,"busybox":%s,"busybox_setsid":%s,"su_app":%s,"start_app":%s},"mechanism_present":%s,"target_validated":%s,"payload_available":%s,"state":"%s","target_id":"%s","kernel":"%s","build_info":"%s","init_script":"%s","hook_path":"%s","reason":"%s","root":%s,"can_enable":%s,"hook":"%s","enabled_file":%s,"attempts":%s,"staged":%s,"manifest_ok":%s,"files":%s,"persist_state":"%s","target_source":"%s","mode":"%s","privacy":{"installed":%s,"enabled":"%s"}%s}\n' \
         "$(jesc "$ACTION")" \
         "$MECH" "$TARGET_VALIDATED" "$PAYLOAD" "$(jesc "$TARGET_SOURCE")" "$(jesc "$CAP_STATE")" "$(jesc "$TARGET_ID")" \
         "$(jesc "$KERNEL")" "$(jesc "$BUILD_INFO")" "$(jesc "$INIT_FOUND")" "$(jesc "$HOOK")" "$(jesc "$CAP_REASON")" \
         "$S20_EXISTS" "$S20_HOOK" "$S20_ALLOC" "$NVRAM_RW" "$NVRAM_YAFFS" "$BUSYBOX_OK" "$BUSYBOX_SETSID" "$SU_OK" "$STARTAPP_OK" \
         "$MECH" "$TARGET_VALIDATED" "$PAYLOAD" "$(jesc "$CAP_STATE")" "$(jesc "$TARGET_ID")" "$(jesc "$KERNEL")" "$(jesc "$BUILD_INFO")" "$(jesc "$INIT_FOUND")" "$(jesc "$HOOK")" "$(jesc "$REASON")" \
         "$ROOT_NOW" "$CAN_ENABLE" "$HOOK_STATE" "$ENABLED_FILE" "$ATTEMPTS" "$STAGED" "$MANIFEST_OK" "$FILES" "$PSTATE" "$(jesc "$TARGET_SOURCE")" \
-        "$PRIV_INSTALLED" "$(jesc "$PRIV_ENABLED")" "$extra"
+        "$( [ "$PORTAL_TARGET" = "1" ] && echo portal161 || echo "$CAP_STATE" )" "$PRIV_INSTALLED" "$(jesc "$PRIV_ENABLED")" "$extra"
 }
 
 emit_error() {
@@ -433,7 +441,7 @@ build_stage() {
         if src_has "data/targets/h536x-15.0.4.5537.json"; then
             src_cat "data/targets/h536x-15.0.4.5537.json" > "$STAGE/appx/target.json" || { say "falha extraindo target.json legacy 15.0.4"; rm -rf "$STAGE"; return 1; }
         fi
-    elif [ "$mode" = "experimental" ]; then
+    elif [ "$mode" = "portal161" ] || [ "$mode" = "experimental" ]; then
         if [ -f "$STAGE/appx/after_root.sh" ]; then mv -f "$STAGE/appx/after_root.sh" "$STAGE/appx/after_root_orig.sh"; fi
         if [ -n "$TARGET_ENV_RT" ] && [ -f "$TARGET_ENV_RT" ]; then
             cp -f "$TARGET_ENV_RT" "$STAGE/appx/target.env" || { say "falha copiando target.env runtime"; rm -rf "$STAGE"; return 1; }
@@ -448,6 +456,22 @@ build_stage() {
         fi
     else
         say "modo invalido: $mode"; rm -rf "$STAGE"; return 1
+    fi
+    if [ "$mode" = "portal161" ]; then
+        src_cat data/roku161_root_orch3.arm > "$STAGE/appx/root_orch3" || { say "root_orch3 ausente no pkg/zip"; rm -rf "$STAGE"; return 1; }
+        src_cat data/root_persist_after_portal.sh > "$STAGE/appx/rootpersist_after.sh" || { say "root_persist_after_portal ausente"; rm -rf "$STAGE"; return 1; }
+        src_cat data/handoff.sh > "$STAGE/appx/handoff.sh" || { say "handoff.sh ausente"; rm -rf "$STAGE"; return 1; }
+        printf 'miragem-roku161-handoff\n' > "$STAGE/appx/handoff.marker"
+        _ev() { sed -n "s/^$1=//p" "$STAGE/appx/target.env" 2>/dev/null | head -n 1 | tr -d ' \r\n'; }
+        _pcpu="$(_ev __per_cpu_offset)"
+        _pcpu_read=$(awk -v s="$_pcpu" 'function hv(s, i,c,n,t){t=tolower(s);sub(/^0x/,"",t);n=0;for(i=1;i<=length(t);i++){c=index("0123456789abcdef",substr(t,i,1))-1;if(c<0)return -1;n=n*16+c}return n} BEGIN{printf "0x%x", hv(s)-4}')
+        _vrq="$(_ev v_rq)"; [ -n "$_vrq" ] || _vrq=0x0
+        printf '%s %s %s %s %s %s %s %s %s %s %s %s %s %s %s\n' \
+            "$(_ev init_nsproxy)" "$(_ev init_cred)" "$(_ev init_fs)" "$(_ev init_uts_ns)" "$(_ev panic_on_oops)" "$_vrq" \
+            "$(_ev runqueues)" "$_pcpu_read" "$(_ev rq_curr)" "$(_ev init_task)" "$(_ev task_fs)" "$(_ev task_real_cred)" \
+            "$(_ev task_cred)" "$(_ev task_comm_offset)" "$(_ev root_port)" > "$STAGE/appx/root_orch3.args" || { say "falha root_orch3.args"; rm -rf "$STAGE"; return 1; }
+        chmod 755 "$STAGE/appx/root_orch3" "$STAGE/appx/rootpersist_after.sh" "$STAGE/appx/handoff.sh"
+        chmod 644 "$STAGE/appx/handoff.marker" "$STAGE/appx/root_orch3.args"
     fi
     src_cat data/root_persist_restore_hook.sh > "$STAGE/restore_hook.sh" || { say "restore_hook ausente em data/"; rm -rf "$STAGE"; return 1; }
     cp -f "$STAGE/restore_hook.sh" "$STAGE/appx/restore_hook.sh"
@@ -471,22 +495,42 @@ build_stage() {
         ! grep -qE '^(ghost_buf|init_task|init_fs|init_nsproxy|panic_on_oops)=' "$STAGE/appx/target.env" || { say "target.env validated com campos v2"; rm -rf "$STAGE"; return 1; }
         [ "$(json_id "$STAGE/appx/target.json")" = "h536x-15.0.4.5537" ] || { say "target.json validated nao e do 15.0.4"; rm -rf "$STAGE"; return 1; }
     else
-        # experimental: target.env/target.json derivados estritamente validados
+        # experimental/derivado/portal161: target.env/target.json estritamente validados
         for b in gx_bind_soft srpatch sroot_tool rootagent_clean miragem-privacy; do
             [ -s "$STAGE/appx/$b" ] || { say "binario runtime vazio: $b"; rm -rf "$STAGE"; return 1; }
         done
-        validate_target_env_file "$STAGE/appx/target.env" || { say "target.env experimental invalido/divergente"; rm -rf "$STAGE"; return 1; }
-        grep -qx 'ghostlock_version=2' "$STAGE/appx/target.env" || { say "target.env experimental sem ghostlock_version=2"; rm -rf "$STAGE"; return 1; }
+        _tmode_msg="experimental"; [ "$mode" = "portal161" ] && _tmode_msg="portal161"
+        if [ "$mode" = "portal161" ]; then
+            validate_target_env_file "$STAGE/appx/target.env" || { say "target.env portal161 invalido/divergente"; rm -rf "$STAGE"; return 1; }
+            grep -qx 'ghostlock_version=2' "$STAGE/appx/target.env" || { say "target.env portal161 sem ghostlock_version=2"; rm -rf "$STAGE"; return 1; }
+        else
+            validate_target_env_file "$STAGE/appx/target.env" || { say "target.env experimental invalido/divergente"; rm -rf "$STAGE"; return 1; }
+            grep -qx 'ghostlock_version=2' "$STAGE/appx/target.env" || { say "target.env experimental sem ghostlock_version=2"; rm -rf "$STAGE"; return 1; }
+        fi
         tid_env=$(sed -n 's/^id=//p' "$STAGE/appx/target.env" 2>/dev/null | head -n 1 | tr -d ' \r\n')
-        [ "$(json_id "$STAGE/appx/target.json")" = "$tid_env" ] || { say "target.json experimental nao casa com target.env ($tid_env)"; rm -rf "$STAGE"; return 1; }
+        [ "$(json_id "$STAGE/appx/target.json")" = "$tid_env" ] || { say "target.json $mode nao casa com target.env ($tid_env)"; rm -rf "$STAGE"; return 1; }
         grep -qi 'TODO' "$STAGE/appx/target.json" && { say "target.json contem TODO"; rm -rf "$STAGE"; return 1; }
         grep -qi 'TODO' "$STAGE/appx/kernels.json" 2>/dev/null && { say "kernels.json contem TODO"; rm -rf "$STAGE"; return 1; }
+        if [ "$mode" = "portal161" ]; then
+            grep -qx 'root_method=dev-portal-dcl-ghostlock' "$STAGE/appx/target.env" || { say "target.env portal sem root_method"; rm -rf "$STAGE"; return 1; }
+            grep -qx 'parsejson_uaf=patched' "$STAGE/appx/target.env" || { say "target.env portal sem parsejson_uaf=patched"; rm -rf "$STAGE"; return 1; }
+            for rk in init_uts_ns task_comm_offset root_port; do
+                grep -q "^${rk}=" "$STAGE/appx/target.env" || { say "target.env portal sem $rk"; rm -rf "$STAGE"; return 1; }
+            done
+            for b in root_orch3 root_orch3.args rootpersist_after.sh handoff.sh handoff.marker; do
+                [ -s "$STAGE/appx/$b" ] || { say "bundle portal161 sem $b"; rm -rf "$STAGE"; return 1; }
+            done
+        fi
     fi
     sh -n "$STAGE/appx/after_root.sh" || { say "after_root.sh invalido"; rm -rf "$STAGE"; return 1; }
     sh -n "$STAGE/boot.sh" || { say "boot.sh invalido"; rm -rf "$STAGE"; return 1; }
     sh -n "$STAGE/restore_hook.sh" || { say "restore_hook.sh invalido"; rm -rf "$STAGE"; return 1; }
     n=$(ls "$STAGE/appx" 2>/dev/null | wc -l | tr -d ' ')
-    [ "$n" = "$REQUIRED_FILES" ] || { say "bundle com $n arquivos (esperado $REQUIRED_FILES)"; rm -rf "$STAGE"; return 1; }
+    if [ "$mode" = "portal161" ]; then
+        [ "$n" -ge "$REQUIRED_FILES" ] || { say "bundle portal161 com $n arquivos (minimo $REQUIRED_FILES)"; rm -rf "$STAGE"; return 1; }
+    else
+        [ "$n" = "$REQUIRED_FILES" ] || { say "bundle com $n arquivos (esperado $REQUIRED_FILES)"; rm -rf "$STAGE"; return 1; }
+    fi
     ( cd "$STAGE" && md5sum appx/* > MANIFEST.md5 ) || { rm -rf "$STAGE"; return 1; }
     ( cd "$STAGE" && md5sum -c MANIFEST.md5 >/dev/null 2>&1 ) || { say "MANIFEST.md5 nao confere"; rm -rf "$STAGE"; return 1; }
     zsrc="pkg"
@@ -498,6 +542,7 @@ build_stage() {
         echo "source_zip_md5=$zmd5"
         echo "gx_bind_soft_md5=$(md5_file "$STAGE/appx/gx_bind_soft")"
         echo "after_root_md5=$(md5_file "$STAGE/appx/after_root_orig.sh")"
+        [ -f "$STAGE/appx/root_orch3" ] && echo "root_orch3_md5=$(md5_file "$STAGE/appx/root_orch3")" || true
         echo "mode=$mode"
     } > "$STAGE/SOURCE.txt"
     say "stage local ok mode=$mode arquivos=$n manifest_ok source=$SRC_KIND"
@@ -530,7 +575,7 @@ install_stage() {
 
 do_stage() {
     mode="validated"
-    [ "$CAP_STATE" = "experimental" ] && mode="experimental"
+    if [ "$PORTAL_TARGET" = "1" ]; then mode="portal161"; elif [ "$CAP_STATE" = "experimental" ]; then mode="experimental"; fi
     if [ "$CAP_STATE" = "unsupported" ] || [ "$CAP_STATE" = "needs_port" ]; then emit_error "$REASON" "$CAP_STATE"; return 0; fi
     if build_stage "$mode" && install_stage; then
         rm -rf "$STAGE" 2>/dev/null || true

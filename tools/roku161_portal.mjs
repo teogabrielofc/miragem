@@ -23,7 +23,7 @@ import { getDeviceInfo } from '../studio/www/core/ecp.js';
 import { md5 } from '../studio/www/core/bytes.js';
 import {
   evaluatePortalRouting, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp,
-  runPortalDclProbe, validatePortalRootTarget,
+  runPortalDclProbe, validatePortalRootTarget, runRoku161Persistence,
 } from '../studio/www/core/portal_dcl.js';
 import {
   downloadOfficialFirmware, analyzeFirmwareBytes, derivePortalTargetFromAnalysis,
@@ -40,7 +40,8 @@ function parseArgs(argv) {
   const out = {
     host: '', dryRun: false, probe: false, handoff: true, timeoutMs: 90000,
     derive: false, firmwareFile: '', firmwareSha256: '', emitTarget: '', targetId: '',
-    allowUnvalidatedRoot: false, confirmUnvalidated: false, useDerived: false,
+    allowUnvalidatedRoot: false, confirmUnvalidated: false, useDerived: false, superroot: true,
+    persist: true, persistDisable: false, persistPurge: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -62,6 +63,10 @@ function parseArgs(argv) {
     else if (a === '--allow-unvalidated-root') out.allowUnvalidatedRoot = true;
     else if (a === '--confirm-unvalidated') out.confirmUnvalidated = true;
     else if (a === '--use-derived') out.useDerived = true;
+    else if (a === '--no-superroot') out.superroot = false;
+    else if (a === '--no-persist') out.persist = false;
+    else if (a === '--persist-disable') out.persistDisable = true;
+    else if (a === '--persist-purge') out.persistPurge = true;
     else if (a === '-h' || a === '--help') { out.help = true; }
     else throw new Error(`argumento desconhecido: ${a}`);
   }
@@ -136,6 +141,10 @@ async function main() {
     console.log('                 : baixa firmware oficial pelo build-number (DoH/HTTP), analisa e deriva offsets/alvo (sem tocar na TV)');
     console.log('       --allow-unvalidated-root --confirm-unvalidated : opt-in explicito para root em alvo derivado NAO validado');
     console.log('       --use-derived : forca usar o alvo derivado do firmware mesmo quando o alvo validado casaria');
+    console.log('       --no-superroot : pula o superroot automatico (default: aplica os 12 flags via srpatch step --no-prim + probes)');
+    console.log('       --no-handoff   : pula o handoff automatico manager 8090/SSH 22');
+    console.log('       --no-persist   : pula a instalacao automatica do root persistente (hook NVRAM S20nvram_sharedobject)');
+    console.log('       --persist-disable | --persist-purge : desativa/remove o bundle persistente via shell root');
     console.log('       --probe : generic dev-portal DCL uid33 probe/collection on any dev-mode Roku (never runs GhostLock/root)');
     console.log('       root    : validated target 3930br-16.1.4.1227 stays trusted; other builds fail closed unless derived+opt-in');
     console.log('       no flash/MTD/update. DCL injection is a legacy dev-portal path (old Telstra TV 2 / still in 16.1.4).');
@@ -145,6 +154,7 @@ async function main() {
   const password = args.password || process.env.ROKU_PORTAL_PASSWORD || process.env.MIRAGEM_PORTAL_PASSWORD || '';
   const kernelsPath = args.kernels || path.join(ROOT, 'kernels.json');
   const helperPath = args.helper || path.join(ROOT, 'studio', 'www', 'resources', 'roku161_root_orch3.arm');
+  const srpatchPath = path.join(ROOT, 'apps', 'miragem-roku', 'bin', 'srpatch');
   const handoffPath = args.handoffScript || path.join(ROOT, 'studio', 'www', 'resources', 'roku161_handoff.sh');
   const appZipPath = args.appZip || path.join(ROOT, 'apps', 'miragem-roku', 'dist', 'miragem-roku.zip');
   let kernelsDoc;
@@ -213,32 +223,73 @@ async function main() {
   }
   if (!target) { console.error('alvo ausente'); process.exit(1); }
   const helperBytes = derivedRes ? derivedRes.helperBytes : new Uint8Array(fs.readFileSync(helperPath));
+  const srpatchBytes = args.superroot ? new Uint8Array(fs.readFileSync(srpatchPath)) : null;
+  if (args.superroot && !srpatchBytes.length) { console.error('srpatch ausente para superroot automatico'); process.exit(1); }
   const tags = [];
   let rootOk = false;
   let rootPort = 23230;
   try {
     const rootRes = await runRoku161PortalRoot(transport, {
       host: args.host, password, device: meta, kernelsDoc, helperBytes,
+      srpatchBytes, applySuperroot: args.superroot,
       derivedTarget: useDerived ? target : null, allowUnvalidated: useDerived, confirmUnvalidated: useDerived,
       rootTimeoutMs: args.timeoutMs,
       onLog: (m, lv) => log(sanitize(m), lv || 'info'),
+      onStage: (st) => log(`estagio: ${st}`, 'dim'),
     });
     tags.push(...(rootRes.tempTags || []));
     if (!rootRes.ok) { console.error(`FALHOU: ${rootRes.error || '?'}`); process.exitCode = 1; return; }
     rootOk = true;
     rootPort = rootRes.rootPort || target.root_chain?.root_port || 23230;
     log(`root confirmado: tcp/${rootPort} uid=0 kernel=${rootRes.kernelOutput.split(/\n/)[0] || target.kernel}`, 'ok');
+    if (args.superroot) {
+      const sr = rootRes.superroot;
+      if (!sr) { log('superroot: nao executado (sem resultado)', 'error'); process.exitCode = 1; }
+      else {
+        const pr = (sr.probeResults || []).map((x) => `${x.name}=${x.ok ? 'OK' : 'FAIL'}`).join(' ');
+        log(`superroot: ok=${sr.ok} verified=${sr.verified} flags=${(sr.applied || []).length}/${(target.superroot?.apply || []).length} lock=${sr.lock ?? '?'}`, sr.ok ? 'ok' : 'error');
+        log(`superroot probes: ${pr || 'nenhum'}`, sr.ok ? 'ok' : 'warn');
+        if (!sr.ok) {
+          log(`superroot falhou: ${sr.error || '?'}${sr.rollback ? ` rollback(restored=${(sr.rollback.restored||[]).length},failed=${(sr.rollback.failed||[]).length})` : ''}`, 'error');
+          process.exitCode = 1;
+        }
+      }
+    }
+    const appZipBytes = new Uint8Array(fs.readFileSync(appZipPath));
+    const handoffScript = fs.readFileSync(handoffPath, 'utf8');
+    let handoffOk = true;
     if (args.handoff) {
-      const appZipBytes = new Uint8Array(fs.readFileSync(appZipPath));
-      const handoffScript = fs.readFileSync(handoffPath, 'utf8');
+      log('handoff automatico manager 8090/SSH 22...', 'info');
       const hRes = await runRoku161ManagerHandoff(transport, {
         host: args.host, password, target, appZipBytes, handoffScript, rootPort,
         tempTags: tags, onLog: (m, lv) => log(sanitize(m), lv || 'info'),
+        onStage: (st) => log(`estagio handoff: ${st}`, 'dim'),
       });
       tags.push(...(hRes.tags || []));
-      if (hRes.ok) log(`handoff: manager online root=${!!(hRes.status && hRes.status.root)} ssh=${hRes.sshOpen} (melhor esforco)`, 'ok');
-      else log(`handoff nao confirmou manager/SSH (root shell ${rootPort} continua): ${hRes.error || '?'}`, 'warn');
-    }
+      handoffOk = !!hRes.ok;
+      log(`handoff status: manager8090=${hRes.managerOnline ? 'online' : 'offline'} ssh22=${hRes.sshOpen ? 'open' : 'closed'} root=${hRes.status ? String(!!hRes.status.root) : '?'}`, hRes.ok ? 'ok' : 'warn');
+      if (!hRes.ok) log(`handoff nao confirmou manager/SSH (root shell ${rootPort} continua): ${hRes.error || '?'}`, 'warn');
+    } else log('handoff pulado (--no-handoff)', 'dim');
+    if (args.persistDisable || args.persistPurge) {
+      const act = args.persistPurge ? 'purge' : 'disable';
+      log(`persistencia: acao ${act}...`, 'info');
+      const pRes = await runRoku161Persistence(transport, { host: args.host, rootPort, target, action: act, onLog: (m, lv) => log(sanitize(m), lv || 'info') });
+      if (!pRes.ok) { log(`persistencia ${act} falhou: ${pRes.error || '?'}`, 'error'); process.exitCode = 1; }
+      else log(`persistencia ${act} ok: hook=${pRes.enabled ? 'enabled' : 'disabled'}`, 'ok');
+    } else if (args.persist) {
+      const canPersist = rootRes.ok && (!args.superroot || rootRes.superrootVerified) && handoffOk;
+      if (!canPersist) {
+        log(`persistencia nao instalada (root/superroot/handoff incompletos ok=${rootRes.ok} superroot=${!!rootRes.superrootVerified} handoff=${handoffOk})`, 'warn');
+      } else {
+        log('persistencia automatica via hook NVRAM /nvram/SharedObjectNumPages (boot uid501 -> root_orch3 -> superroot -> handoff)...', 'info');
+        const pRes = await runRoku161Persistence(transport, {
+          host: args.host, rootPort, target, helperBytes, srpatchBytes, appZipBytes, handoffScript,
+          action: 'enable', onLog: (m, lv) => log(sanitize(m), lv || 'info'),
+        });
+        if (!pRes.ok) { log(`persistencia falhou: ${pRes.error || '?'}`, 'error'); process.exitCode = 1; }
+        else log(`persistencia habilitada: hook=${pRes.hook} arquivos=${pRes.files} bundle_md5=${pRes.bundleMd5.slice(0, 12)} (ativa no proximo boot; sem portal/senha/UAF)`, 'ok');
+      }
+    } else log('persistencia pulada (--no-persist)', 'dim');
   } finally {
     if (rootOk) {
       try { await cleanupRoku161Temp(transport, args.host, { port: rootPort, tags }); } catch { /* best effort */ }

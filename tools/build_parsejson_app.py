@@ -371,6 +371,11 @@ def stage_assets():
             lines.append("root_method=%s" % root_method)
         if parsejson_uaf:
             lines.append("parsejson_uaf=%s" % parsejson_uaf)
+        rc = t.get("root_chain") or {}
+        if root_method == "dev-portal-dcl-ghostlock":
+            for rk in ("helper", "helper_md5", "root_port", "init_uts_ns", "task_comm_offset", "v_rq"):
+                if rc.get(rk) not in (None, "", "TODO"):
+                    lines.append("%s=%s" % (rk, rc.get(rk)))
         lines += [
             "model=%s" % t.get("model", ""),
             "model_ids=%s" % ",".join(ids_clean),
@@ -537,10 +542,16 @@ def build_zip(out):
     # data/: scripts do root persistente V2 (fora de bin/ para manter o bundle
     # de persistencia com os mesmos 30 arquivos do root_persist.sh/PC).
     tools_dir = os.path.join(ROOT, "tools")
-    for src_name in ("root_persist_tv.sh", "root_persist_boot.sh", "root_persist_restore_hook.sh"):
+    for src_name in ("root_persist_tv.sh", "root_persist_boot.sh", "root_persist_restore_hook.sh", "root_persist_after_portal.sh"):
         p = os.path.join(tools_dir, src_name)
         if os.path.isfile(p):
             files.append((p, "data/" + src_name, 0o755))
+    p = os.path.join(tools_dir, "roku161_root_orch3.arm")
+    if os.path.isfile(p):
+        files.append((p, "data/roku161_root_orch3.arm", 0o755))
+    p = os.path.join(ROOT, "exploit", "roku161", "handoff.sh")
+    if os.path.isfile(p):
+        files.append((p, "data/handoff.sh", 0o755))
     # data/targets/: target.env/target.json por alvo (persistencia escolhe pelo kernel/build)
     data_targets = os.path.join(APP, "data", "targets")
     if os.path.isdir(data_targets):

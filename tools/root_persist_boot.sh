@@ -59,6 +59,7 @@ target_mode() {
     case "$m" in
         legacy-h536x|validated) printf 'validated' ;;
         runtime-config|experimental) printf 'experimental' ;;
+        portal161|portal|portal-dcl) printf 'portal161' ;;
         "") printf 'validated' ;;
         *) printf '%s' "$m" ;;
     esac
@@ -190,6 +191,20 @@ target_ok() {
             if grep -qi 'TODO' "$BASE/appx/target.json" 2>/dev/null; then say "target.json contem TODO"; return 1; fi
             return 0
             ;;
+        portal161)
+            target_env_ok "$BASE/appx/target.env" "$kr" "$bi" || { say "target.env portal161 invalido/divergente"; return 1; }
+            for kv in 'root_method=dev-portal-dcl-ghostlock' 'parsejson_uaf=patched' 'ghostlock_version=2' 'stamp_mode=classic' 'stamp_shift=0'; do
+                grep -qx "$kv" "$BASE/appx/target.env" || { say "target.env portal161 sem $kv"; return 1; }
+            done
+            [ -f "$BASE/appx/root_orch3" ] && [ -x "$BASE/appx/root_orch3" ] || { say "root_orch3 ausente/nao exec"; return 1; }
+            [ -s "$BASE/appx/root_orch3.args" ] || { say "root_orch3.args ausente"; return 1; }
+            [ -f "$BASE/appx/rootpersist_after.sh" ] || { say "rootpersist_after.sh ausente"; return 1; }
+            [ -f "$BASE/appx/target.json" ] || { say "target.json ausente"; return 1; }
+            grep -qi 'TODO' "$BASE/appx/target.json" 2>/dev/null && { say "target.json contem TODO"; return 1; }
+            tid=$(sed -n 's/^id=//p' "$BASE/appx/target.env" 2>/dev/null | head -n 1 | tr -d ' \r\n')
+            grep -q "\"id\"[[:space:]]*:[[:space:]]*\"$tid\"" "$BASE/appx/target.json" || { say "target.json id divergente ($tid)"; return 1; }
+            return 0
+            ;;
         *)
             say "modo desconhecido: $tm"
             return 1
@@ -230,6 +245,11 @@ verify_manifest() {
                boot.sh restore_hook.sh; do
         [ -f "$BASE/$req" ] || { say "obrigatorio ausente: $req"; return 1; }
     done
+    if [ "$(target_mode)" = "portal161" ]; then
+        for req in appx/root_orch3 appx/root_orch3.args appx/rootpersist_after.sh appx/handoff.sh appx/handoff.marker; do
+            [ -f "$BASE/$req" ] || { say "obrigatorio portal161 ausente: $req"; return 1; }
+        done
+    fi
     return 0
 }
 
@@ -239,12 +259,13 @@ uptime_s() {
 }
 
 preserve_logs() {
-    for pair in "gx.log:last-boot-gx.log" "rootagent.log:last-boot-rootagent.log" "after.log:last-boot-after.log"; do
+    for pair in "gx.log:last-boot-gx.log" "rootagent.log:last-boot-rootagent.log" "after.log:last-boot-after.log" "root_orch3.log:last-boot-root_orch3.log" "rootpersist-after.log:last-boot-after-portal.log"; do
         src=${pair%%:*}; dst=${pair#*:}
         if [ -f "$APPX/$src" ]; then
             cp -f "$APPX/$src" "$BASE/$dst" 2>/dev/null || true
         fi
     done
+    [ -f /tmp/miragem/roku161-handoff.log ] && cp -f /tmp/miragem/roku161-handoff.log "$BASE/last-boot-handoff.log" 2>/dev/null || true
 }
 
 wait_for_settle() {
@@ -417,18 +438,67 @@ do_worker() {
                restore_hook.sh srpatch sroot_tool; do
         [ -x "$APPX/$req" ] || die "$req nao ficou executavel em $APPX"
     done
+    if [ "$(target_mode)" = "portal161" ]; then
+        for req in root_orch3 rootpersist_after.sh handoff.sh; do
+            [ -x "$APPX/$req" ] || die "$req nao ficou executavel em $APPX (portal161)"
+        done
+    fi
     say "worker: bundle copiado para $APPX uptime=$(uptime_s) (owner uid=$(id -u))"
 
     # Mesmo padrao validado pelo app Miragem 1.2.x (validated legacy ou
     # experimental runtime-config): subshell fecha fds 0..127, mas preserva
     # stderr direto em $BASE para diagnostico persistente (sem herdar fds do
     # app/rcS), e usa setsid.
-    say "worker: target_mode=$(target_mode) target_id=$(sed -n 's/^id=//p' "$BASE/appx/target.env" 2>/dev/null | head -n 1)"
+    TARGET_MODE_NOW=$(target_mode)
+    say "worker: target_mode=$TARGET_MODE_NOW target_id=$(sed -n 's/^id=//p' "$BASE/appx/target.env" 2>/dev/null | head -n 1)"
     # Recria o hook antes do GhostLock: se a TV der panic/reboot na corrida, o
     # proximo boot tenta de novo (limitado por attempts). O Application ja
     # apagou o hook no startup; S20 nao o le de novo nesta sessao.
     if [ -x "$BASE/restore_hook.sh" ]; then
         /bin/sh "$BASE/restore_hook.sh" >> "$BASE/last-boot.log" 2>&1 || true
+    fi
+    if [ "$TARGET_MODE_NOW" = "portal161" ]; then
+        say "worker: portal161 root_orch3 direto (sem gx_bind_soft/ParseJSON UAF)"
+        diag "worker: launched root_orch3 uptime=$(uptime_s) appx=$APPX load=$(cat /proc/loadavg 2>/dev/null)"
+        ARGS=$(tr '\n' ' ' < "$APPX/root_orch3.args" 2>/dev/null)
+        [ -n "$ARGS" ] || die "root_orch3.args vazio"
+        ( cd /; i=0; while [ "$i" -lt 128 ]; do eval "exec $i>&-"; i=$((i+1)); done; exec /bin/busybox setsid "$APPX/root_orch3" $ARGS "$APPX/rootpersist_after.sh" ) > "$APPX/root_orch3.log" 2>&1 &
+        rp=$!
+        say "worker: root_orch3 pid=$rp args_ok uptime=$(uptime_s)"
+        waited=0
+        while [ "$waited" -lt 300 ]; do
+            if [ -f "$APPX/rootpersist.done" ]; then
+                preserve_logs
+                if grep -q '^STATUS .*superroot=ok.*handoff=ok' "$APPX/rootpersist.done" 2>/dev/null; then
+                    if [ -x "$BASE/restore_hook.sh" ]; then /bin/sh "$BASE/restore_hook.sh" >> "$BASE/last-boot.log" 2>&1 || true; fi
+                    write_attempts 0 || true
+                    say "worker: SUCCESS portal161 root_orch3+superroot+handoff ativos; attempts=0 uptime=$(uptime_s) status=$(cat "$APPX/rootpersist.done" | tr '\n' ' ')"
+                    diag "worker: SUCCESS portal161 attempts=0 uptime=$(uptime_s)"
+                    wi=0
+                    while [ -f "$BASE/ENABLED" ]; do
+                        /bin/sh "$BASE/restore_hook.sh" >/dev/null 2>&1 || true
+                        wi=0
+                        while [ "$wi" -lt 15 ] && [ -f "$BASE/ENABLED" ]; do sleep 1; wi=$((wi + 1)); done
+                    done
+                    exit 0
+                fi
+                preserve_logs
+                say "worker: FALHA portal161 status=$(cat "$APPX/rootpersist.done" | tr '\n' ' ') attempts=$new/$MAX_ATTEMPTS uptime=$(uptime_s)"
+                diag "worker: FAIL portal161 attempts=$new uptime=$(uptime_s)"
+                exit 0
+            fi
+            if [ $((waited % 10)) -eq 0 ]; then
+                preserve_logs
+                say "worker: portal161 heartbeat uptime=$(uptime_s) waited=${waited}s done=no root_log=$([ -s "$APPX/root_orch3.log" ] && echo yes || echo no)"
+            fi
+            sleep 2
+            waited=$((waited + 2))
+        done
+        preserve_logs
+        if [ -x "$BASE/restore_hook.sh" ]; then /bin/sh "$BASE/restore_hook.sh" >> "$BASE/last-boot.log" 2>&1 || true; fi
+        say "worker: timeout 300s aguardando rootpersist.done (portal161); attempts=$new/$MAX_ATTEMPTS uptime=$(uptime_s)"
+        diag "worker: TIMEOUT portal161 attempts=$new uptime=$(uptime_s)"
+        exit 0
     fi
     diag "worker: launched gx uptime=$(uptime_s) appx=$APPX load=$(cat /proc/loadavg 2>/dev/null)"
     # Mesmo padrao exato do app Miragem 1.2.x: fecha TODOS os fds 0..127

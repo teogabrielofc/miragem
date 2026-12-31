@@ -196,6 +196,15 @@ export function targetEnvFromTarget(target) {
   if (glv === 2 && target.stamp_shift !== undefined && target.stamp_shift !== null) lines.push(`stamp_shift=${target.stamp_shift}`);
   if (String(target.root_method || '').trim()) lines.push(`root_method=${envClean(target.root_method)}`);
   if (String(target.parsejson_uaf || '').trim()) lines.push(`parsejson_uaf=${envClean(target.parsejson_uaf)}`);
+  const rc = target.root_chain || {};
+  if (String(target.root_method || '').trim() === 'dev-portal-dcl-ghostlock') {
+    if (rc.helper) lines.push(`helper=${envClean(rc.helper)}`);
+    if (rc.helper_md5) lines.push(`helper_md5=${envClean(rc.helper_md5)}`);
+    if (rc.root_port) lines.push(`root_port=${envClean(rc.root_port)}`);
+    if (rc.init_uts_ns) lines.push(`init_uts_ns=${envClean(rc.init_uts_ns)}`);
+    if (rc.task_comm_offset) lines.push(`task_comm_offset=${envClean(rc.task_comm_offset)}`);
+    if (rc.v_rq) lines.push(`v_rq=${envClean(rc.v_rq)}`);
+  }
   lines.push(
     `model=${envClean(target.model)}`,
     `model_ids=${targetModelIdList(target).map(envClean).join(',')}`,
