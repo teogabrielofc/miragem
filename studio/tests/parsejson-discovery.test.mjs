@@ -245,6 +245,57 @@ test('docs issue #3: relato 16.0.4 build 853 honesto (historico + validacao parc
   assert.match(porting, /Express 4K/i);
 });
 
+test('fallback uid501 (issue #18): u501sh como filho limpo + cleanup de fake refs antes do fallback', () => {
+  const brs = read(BRS_REL);
+
+  // startU501Cmd: mesmo cuidado de higiene do ghostLaunchCmd/rootagent_clean:
+  // fecha fds 3..127 herdados, cd /, setsid, env minimo com fallback, mantem
+  // killall/sleep/marcador e nao bloqueia o Val(cmd)->system() do app.
+  const cmd = fnBody(brs, 'startU501Cmd', 'runValCmd');
+  assert.ok(cmd.includes('chmod 755 /tmp/appx'));
+  assert.ok(cmd.includes('/bin/busybox killall u501sh'));
+  assert.ok(cmd.includes('sleep 1;'));
+  assert.ok(cmd.includes('cd /;'), 'deve sair do cwd do plugin');
+  assert.ok(cmd.includes('i=3'), 'deve fechar fds 3..127 (preserva 0..2 em /dev/null)');
+  assert.ok(cmd.includes('i -lt 128'));
+  assert.ok(cmd.includes('eval ""exec $i>&-""'), 'deve fechar fds herdados como ghostLaunchCmd');
+  assert.ok(cmd.includes('env -i PATH=/bin:/sbin:/usr/bin:/usr/sbin HOME=/'), 'deve sanitizar ambiente');
+  assert.ok(cmd.includes('/bin/busybox setsid /tmp/appx/u501sh 2223'));
+  assert.ok(cmd.includes('</dev/null >/dev/null 2>&1 &'), 'deve destacar o filho sem prender stdio');
+  assert.ok(cmd.includes('echo U501SH_STARTED > $d/u501.log'));
+  assert.equal(cmd.includes('( /bin/busybox setsid /tmp/appx/u501sh 2223 >/dev/null 2>&1 </dev/null & )'), false, 'nao usar o launch antigo sem fechar fds 3..127');
+
+  // Cleanup: solta refs fake/UAF pesadas e mantem so strings de UI/log.
+  assert.ok(brs.includes('sub dynCleanupDiscoveryState()'));
+  const cleanup = fnBody(brs, 'dynCleanupDiscoveryState', 'dynGrowBytes');
+  for (const field of ['discV1', 'discV2', 'fakeJs', 'fakeHolds', 'leakRefs', 'setupRefs', 'leakHold', 'leakDrain', 'leakJ', 'leakX', 'rJ', 'rYs', 'out', 'keep', 'spray']) {
+    assert.ok(cleanup.includes('st["' + field + '"] = invalid'), 'cleanup deve invalidar ' + field);
+  }
+  assert.ok(cleanup.includes('m.installer.hold = invalid'));
+  assert.ok(cleanup.includes('dynCleanupReader(st)'));
+  assert.ok(cleanup.includes('m.installer.disc = invalid'));
+  assert.ok(cleanup.includes('m.installer.discOk = false'));
+
+  // Fallback restaura GOT e limpa refs antes de ficar na tela de fallback.
+  const fallback = fnBody(brs, 'startFallback', 'startParseJsonInstall');
+  assert.ok(fallback.includes('restoreGot(false)'));
+  assert.ok(fallback.includes('dynCleanupDiscoveryState()'));
+  assert.ok(fallback.indexOf('restoreGot(false)') < fallback.indexOf('dynCleanupDiscoveryState()'));
+  assert.ok(fallback.includes('m.installer.stage = "fallback"'));
+
+  // Caminho unsupported (descoberta falhou) tambem limpa refs parciais.
+  const install = fnBody(brs, 'startParseJsonInstall', 'installerWaitTick');
+  assert.ok(install.includes('dynCleanupDiscoveryState()'));
+  assert.ok(install.includes('restoreGot(false)'));
+  assert.ok(install.indexOf('stD["dynDiag"]') < install.lastIndexOf('dynCleanupDiscoveryState()'), 'diag deve ser exibido antes do cleanup');
+
+  // Fluxo validado: apos DONE/erro/timeout tambem solta refs (apos restoreGot).
+  const waitTick = fnBody(brs, 'installerWaitTick', 'renderInstallerView');
+  assert.ok(waitTick.includes('restoreGot(false)'));
+  assert.ok(waitTick.includes('dynCleanupDiscoveryState()'));
+  assert.equal((waitTick.match(/dynCleanupDiscoveryState\(\)/g) || []).length >= 3, true, 'DONE/erro/timeout devem limpar refs');
+});
+
 test('zip local do app (quando presente): 1.2.10 preservado e contem MiragemScene atualizado', (t) => {
   const zipPath = path.join(REPO, 'apps/miragem-roku/dist/miragem-roku.zip');
   if (!fs.existsSync(zipPath)) {

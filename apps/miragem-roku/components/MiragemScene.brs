@@ -4276,6 +4276,38 @@ sub dynCleanupReader(st as Object)
     st["rYs"] = invalid
     st["out"] = invalid
 end sub
+' Libera/neutraliza refs pesadas e objetos fake do ParseJSON UAF depois que a
+' GOT ja foi restaurada e nao sao mais necessarios (fallback/erro/saida):
+' mantem apenas strings de diagnostico em m.installer.discSummary/logText.
+sub dynCleanupDiscoveryState()
+    m.installer.hold = invalid
+    st = m.installer.disc
+    if st = invalid then return
+    if type(st) <> "roAssociativeArray" then
+        m.installer.disc = invalid
+        return
+    end if
+    dynCleanupReader(st)
+    st["discV1"] = invalid
+    st["discV2"] = invalid
+    st["fakeJs"] = invalid
+    st["fakeHolds"] = invalid
+    st["leakRefs"] = invalid
+    st["setupRefs"] = invalid
+    st["leakHold"] = invalid
+    st["leakDrain"] = invalid
+    st["leakJ"] = invalid
+    st["leakX"] = invalid
+    st["rJ"] = invalid
+    st["rYs"] = invalid
+    st["out"] = invalid
+    st["keep"] = invalid
+    st["spray"] = invalid
+    st["pre"] = ""
+    st["suf"] = ""
+    m.installer.disc = invalid
+    m.installer.discOk = false
+end sub
 ' O reader fake devolve uma string NUL-terminada: um 0x00 no meio de um
 ' header/palavra trunca a leitura contigua. Reconstroi ate maxLen bytes
 ' relendo a partir de cada posicao ja coberta (endereco-relativo), sem
@@ -5388,7 +5420,11 @@ function pollAfterRootCmd() as String
 end function
 
 function startU501Cmd() as String
-    return bridgePrefix() + "chmod 755 /tmp/appx 2>/dev/null; /bin/busybox killall u501sh 2>/dev/null; sleep 1; ( /bin/busybox setsid /tmp/appx/u501sh 2223 >/dev/null 2>&1 </dev/null & ); echo U501SH_STARTED > $d/u501.log"
+    ' u501sh como filho limpo/destacado (mesma higiene do ghostLaunchCmd e
+    ' rootagent_clean): fecha fds 3..127 herdados do plugin/app, mantem 0..2
+    ' em /dev/null, cd /, setsid e ambiente minimo (fallback se busybox env
+    ' nao suportar -i). Nao herda sessao/fds do Application no fallback/Home.
+    return bridgePrefix() + "chmod 755 /tmp/appx 2>/dev/null; /bin/busybox killall u501sh 2>/dev/null; sleep 1; ( cd /; i=3; while [ $i -lt 128 ]; do eval ""exec $i>&-""; i=$((i+1)); done; if /bin/busybox env -i PATH=/bin:/sbin:/usr/bin:/usr/sbin HOME=/ /bin/busybox true >/dev/null 2>&1; then exec /bin/busybox env -i PATH=/bin:/sbin:/usr/bin:/usr/sbin HOME=/ /bin/busybox setsid /tmp/appx/u501sh 2223; fi; exec /bin/busybox setsid /tmp/appx/u501sh 2223 ) </dev/null >/dev/null 2>&1 & echo U501SH_STARTED > $d/u501.log"
 end function
 
 function runValCmd(cmd as String) as Integer
@@ -5498,6 +5534,10 @@ sub restoreGot(keepFake as Boolean)
 end sub
 
 sub startFallback(reason as String)
+    ' Garante GOT restaurada e solta os fake objects/refs do ParseJSON antes
+    ' de ficar na tela de fallback (o u501sh ja roda como filho isolado).
+    restoreGot(false)
+    dynCleanupDiscoveryState()
     m.installer.stage = "fallback"
     m.installer.fallbackMsg = reason
     print "MIRAGEM: fallback uid501: "; reason
@@ -5553,6 +5593,8 @@ sub startParseJsonInstall()
         end if
         instLogLine("Nada foi escrito na GOT/kernel; ParseJSON UAF bloqueado por seguranca.")
         instLogLine("Use o metodo Ginga ou verifique os logs MIRAGEM: dyn ... (estruturas/classes/ELF nao reconhecidas).")
+        restoreGot(false)
+        dynCleanupDiscoveryState()
         renderInstallerView()
         updateFocusVisual()
         return
@@ -5707,6 +5749,7 @@ sub installerWaitTick()
     if Instr(1, txt, "SUPERROOT FAIL") > 0 then
         print "MIRAGEM: after_root FAIL (superroot nao confirmado); GOT restaurada"
         restoreGot(false)
+        dynCleanupDiscoveryState()
         m.installer.stage = "error"
         m.installer.logText = tailText(txt, 2500)
         lb = m.top.findNode("instLog")
@@ -5718,12 +5761,14 @@ sub installerWaitTick()
     if Instr(1, txt, "DONE") > 0 then
         print "MIRAGEM: after_root DONE; GOT restaurada; abrindo manager"
         restoreGot(false)
+        dynCleanupDiscoveryState()
         m.installer.stage = "done"
         enterManagerMode()
         return
     end if
     if m.installer.timeoutTicks > 75 then
         restoreGot(false)
+        dynCleanupDiscoveryState()
         m.installer.stage = "error"
         m.installer.logText = tailText(txt + Chr(10) + "Timeout aguardando rootagent/after_root.sh (60s).", 2500)
         lb = m.top.findNode("instLog")
