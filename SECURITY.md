@@ -79,6 +79,15 @@ current gate. It requires **dev mode + the portal password + the same LAN** and
 only runs when model, exact build, OS and post-root kernel match; all other
 models/builds fail closed.
 
+The Studio auto-routes **Roku OS 16.1+** to the Portal dev DCL tab (ParseJSON
+UAF shown as patched/unavailable) and on **pre-16.1** offers both ParseJSON UAF
+and Portal dev DCL for the user to choose. On any Roku with dev mode/portal the
+**generic uid 33 probe** (`runPortalDclProbe` / CLI `--probe`) may run a fixed
+whitelist of diagnostic commands through the DCL injection, but it **never**
+uploads the GhostLock helper/offsets and is **not root**; automated root stays
+fail-closed until a target-specific helper/offsets are validated (currently
+only `3930br-16.1.4.1227`).
+
 - **No flash/MTD/NVRAM/bootloader/update/reboot** and **no root persistence**
   (`root_persist*.sh` reject `root_method=dev-portal-dcl-ghostlock` /
   `parsejson_uaf=patched`). No firmware, serial, MAC, device-id, keys or portal

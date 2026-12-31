@@ -127,8 +127,14 @@ def test_helper_and_resources():
         assert "\nparsejson_uaf=patched\n" in env
         tj = json.loads(z.read("data/targets/3930br-16.1.4.1227.json").decode())
         assert tj["id"] == TID and tj["hidden"] is True and tj["experimental"] is True
+        assert tj["root_chain"]["helper_md5"] == t["root_chain"]["helper_md5"]
+        assert t["root_chain"]["helper_md5"] == "4f021858aae05bbe7fd0627492a16f71"
+        src_tj = json.loads(rd("apps/miragem-roku/data/targets/3930br-16.1.4.1227.json").decode())
+        assert src_tj["root_chain"]["helper_md5"] == t["root_chain"]["helper_md5"]
         brs = z.read("components/MiragemScene.brs").decode()
         assert "findPatchedParseJsonTarget" in brs
+        assert "isOs161Plus" in brs
+        assert "Portal dev DCL" in brs
         assert "ParseJSON UAF corrigido no 16.1" in brs
         assert "Use o Miragem Studio" in brs
         assert "inst_show_portal" in brs
@@ -142,6 +148,7 @@ def test_helper_and_resources():
     assert "isPatchedParseJsonTarget" in brs
     assert "if isPatchedParseJsonTarget(kt) then return false" in brs
     assert "p161 = findPatchedParseJsonTarget(info)" in brs
+    assert "function isOs161Plus" in brs and "if isOs161Plus(info) then" in brs
 
 
 def test_build_layout_and_docs():
@@ -153,7 +160,8 @@ def test_build_layout_and_docs():
     for s in ("RebeccaSkittles/Telinux", "reimplement", "CVE-2017-11176", "nao se aplica", "4.9.185",
               "AEH.14E01227A", "117", "uid 33", "GhostLock", "16.1", "refcount", "roString",
               "sem flash", "MTD", "nao validado", "experimental", "Telstra TV 2", "legado",
-              "versões antigas", "não é conceitualmente exclusiva", "futuros alvos validados"):
+              "versões antigas", "não é conceitualmente exclusiva", "futuros alvos validados",
+              "sonda", "auto", "pré-16.1", "pre-16.1"):
         assert s in doc, s
     security = rd("SECURITY.md").decode()
     assert "16.1" in security and "RebeccaSkittles/Telinux" in security

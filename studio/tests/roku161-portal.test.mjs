@@ -14,8 +14,10 @@ import {
   buildDclCommandSuffix, buildPlaceholderDclZip, buildDclZip, parseDclPortalMessages,
   matchRoku161Device, roku161RootArgs, verifyRoku161Helper,
   buildRoku161HandoffZip, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp,
+  evaluatePortalRouting, runPortalDclProbe, PORTAL_PROBE_COMMANDS,
   PortalDclSession, uploadDclArchive, runDclCommand, rootShellExec,
 } from '../www/core/portal_dcl.js';
+import { evaluateSupport } from '../www/core/updates.js';
 import { STUDIO_DIR, KERNELS, nodeTransport, listen, closeServer } from './helpers.mjs';
 
 const REPO = path.resolve(STUDIO_DIR, '..');
@@ -151,6 +153,18 @@ async function createMockRoku161() {
         state.out = 'ORCH2 start pid=1 uid=33\nTARGET pid=2 comm=gagent\nORCH real_cred write rc=0 read=c0771cd8\nROOT_ENTER uid=0 euid=0 sh=1 busybox=1 tmp=1\nROOTSHELL_READY port=' + state.rootPort + '\n';
       } else if (cmd.includes('busybox rm -rf /incoming/w')) {
         state.out = '';
+      } else if (cmd === 'busybox mkdir -p /incoming/w' || cmd === 'busybox mkdir -p /incoming/m') {
+        state.out = '';
+      } else if (cmd === 'busybox id') {
+        state.out = 'uid=33(www-data) gid=33(www-data) groups=33(www-data)\n';
+      } else if (cmd === 'busybox pwd') {
+        state.out = '/cgi-bin\n';
+      } else if (cmd === 'busybox uname -a') {
+        state.out = 'Linux Roku 4.9.185-grsec #1 SMP PREEMPT armv7l GNU/Linux\n';
+      } else if (cmd === 'busybox ls -la /incoming') {
+        state.out = 'drwxrwxrwx 1 www-data www-data 0 /incoming\n';
+      } else if (cmd === 'busybox cat /etc/build-info') {
+        state.out = 'AEH.14E01227A_@20261223_21:29\n';
       } else {
         state.out = '';
       }
@@ -210,7 +224,7 @@ test('16.1 target: hidden/experimental/unofficial, exact model/build/kernel gate
   const helper = read('studio/www/resources/roku161_root_orch3.arm');
   assert.equal(verifyRoku161Helper(t161, helper), t161.root_chain.helper_md5);
   assert.throws(() => verifyRoku161Helper(t161, Buffer.from('x')));
-  assert.deepEqual(roku161RootArgs(t161), ['0xc0771c24', '0xc0771cd8', '0xc07780d4', '0xc076b2e0', '0xc079f76c', '0xdfb2e324']);
+  assert.deepEqual(roku161RootArgs(t161), ['0xc0771c24', '0xc0771cd8', '0xc07780d4', '0xc076b2e0', '0xc079f76c', '0xdfb2e324', '0xc0757e80', '0xc07652ec', '0x4a8']);
   // Studio support explica ParseJSON corrigido no 16.1
   return import('../www/core/updates.js').then(({ evaluateSupport }) => {
     const sup = evaluateSupport({ summary: { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A' }, kernelsDoc: KERNELS, targetsDoc: { targets: [] } });
@@ -224,6 +238,58 @@ test('16.1 target: hidden/experimental/unofficial, exact model/build/kernel gate
     }
     setLocale('pt-BR');
   });
+});
+
+test('routing: 16.1+ auto portal, pre-16.1 both choices, unknown 16.1 generic portal allowed but root blocked', () => {
+  const dev161 = { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A' };
+  const r161 = evaluatePortalRouting(dev161, KERNELS);
+  assert.equal(r161.family, '16.1+'); assert.equal(r161.is161Plus, true);
+  assert.equal(r161.parsejsonPatched, true); assert.equal(r161.parsejsonAvailable, false);
+  assert.equal(r161.portalAvailable, true); assert.equal(r161.portalGenericAllowed, true);
+  assert.equal(r161.portalRootValidated, true); assert.equal(r161.portalRootTargetId, ROKU161_TARGET_ID);
+  assert.equal(r161.autoMethod, 'portal'); assert.deepEqual(r161.availableMethods, ['portal']);
+  const s161 = evaluateSupport({ summary: dev161, kernelsDoc: KERNELS, targetsDoc: { targets: [] } });
+  assert.equal(s161.kind, 'portal'); assert.equal(s161.parsejsonPatched, true); assert.equal(s161.is161Plus, true);
+  assert.equal(s161.portalRootValidated, true); assert.deepEqual(s161.availableMethods, ['portal']);
+
+  // pre-16.1: both methods available, user chooses; ParseJSON remains available
+  const devPre = { modelNumber: 'H536X', modelName: 'PTV24G5YR2CP', osVersion: '15.3.4', softwareVersion: '15.3.4', softwareBuild: '2402', buildNumber: 'DDG.34E02402A' };
+  const rPre = evaluatePortalRouting(devPre, KERNELS);
+  assert.equal(rPre.family, 'pre-16.1'); assert.equal(rPre.is161Plus, false);
+  assert.equal(rPre.parsejsonPatched, false); assert.equal(rPre.parsejsonAvailable, true);
+  assert.equal(rPre.portalAvailable, true); assert.equal(rPre.portalGenericAllowed, true);
+  assert.equal(rPre.portalRootValidated, false);
+  assert.equal(rPre.autoMethod, 'choice'); assert.deepEqual(rPre.availableMethods, ['parsejson', 'portal']);
+  const sPre = evaluateSupport({ summary: devPre, kernelsDoc: KERNELS, targetsDoc: { targets: [] } });
+  assert.equal(sPre.supported, true); assert.equal(sPre.kind, 'supported');
+  assert.equal(sPre.parsejsonPatched, false); assert.deepEqual(sPre.availableMethods, ['parsejson', 'portal']);
+
+  // unknown 16.1 build/model: generic portal allowed, automated root blocked (fail closed)
+  const devUnknown = { modelNumber: '3940X2', modelName: 'Roku Express 4K', osVersion: '16.1.4', softwareVersion: '16.1.4', softwareBuild: '9999', buildNumber: 'ZZZ.14E09999A', kernel: '4.9.185-grsec' };
+  const rU = evaluatePortalRouting(devUnknown, KERNELS);
+  assert.equal(rU.family, '16.1+'); assert.equal(rU.is161Plus, true);
+  assert.equal(rU.parsejsonPatched, true); assert.equal(rU.parsejsonAvailable, false);
+  assert.equal(rU.portalGenericAllowed, true); assert.equal(rU.portalRootValidated, false);
+  assert.equal(rU.portalRootTargetId, null); assert.ok(rU.portalRootBlockedReason);
+  assert.equal(rU.autoMethod, 'portal'); assert.deepEqual(rU.availableMethods, ['portal']);
+  const sU = evaluateSupport({ summary: devUnknown, kernelsDoc: KERNELS, targetsDoc: { targets: [] } });
+  assert.equal(sU.supported, false); assert.equal(sU.kind, 'portal-generic');
+  assert.equal(sU.parsejsonPatched, true); assert.equal(sU.is161Plus, true);
+  assert.equal(sU.portalRootValidated, false); assert.equal(sU.titleKey, 'supportPortalGenericTitle');
+  assert.deepEqual(sU.availableMethods, ['portal']);
+
+  // build/parsejson metadata fallback when OS version missing
+  const byBuild = evaluatePortalRouting({ modelNumber: '3930BR', modelName: 'EXPRESS', buildNumber: 'AEH.14E01227A' }, KERNELS);
+  assert.equal(byBuild.is161Plus, true); assert.equal(byBuild.portalRootValidated, true);
+  const byBuildUnknown = evaluatePortalRouting({ modelNumber: '3940X2', modelName: 'Roku Express 4K', buildNumber: 'AEH.14E01227A' }, KERNELS);
+  assert.equal(byBuildUnknown.is161Plus, true); assert.equal(byBuildUnknown.portalRootValidated, false);
+  assert.equal(byBuildUnknown.portalGenericAllowed, true);
+  const unknown = evaluatePortalRouting({ modelNumber: 'UNKNOWN', buildNumber: '' }, KERNELS);
+  assert.equal(unknown.family, 'unknown'); assert.equal(unknown.autoMethod, 'choice');
+  assert.deepEqual(unknown.availableMethods, ['parsejson', 'portal']); assert.equal(unknown.portalGenericAllowed, true);
+  // probe commands stay bounded and do not include helper/root payloads
+  assert.ok(PORTAL_PROBE_COMMANDS.length >= 3 && PORTAL_PROBE_COMMANDS.every((x) => x.command.startsWith('busybox ')));
+  for (const c of PORTAL_PROBE_COMMANDS) assert.ok(buildDclCommandSuffix(c.command).length <= DCL_MAX_SUFFIX);
 });
 
 test('portal DCL: sufixo validado <=117, paths ${S}, DCL ZIP proprio e rejeicoes', () => {
@@ -320,5 +386,50 @@ test('portal 16.1 mock: Digest -> DCL uid33 -> root_orch3 -> uid0/kernel -> hand
     // nenhum log/senha vaza
     const logText = logs.map((x) => x.join(' ')).join('\n');
     assert.equal(logText.includes(pass), false);
+  } finally { await mock.close(); }
+});
+
+test('generic portal probe: uid33 works on unknown 16.1/pre-16.1 without GhostLock/root; root stays blocked', async () => {
+  const mock = await createMockRoku161();
+  const transport = nodeTransport();
+  const helperBytes = read('studio/www/resources/roku161_root_orch3.arm');
+  try {
+    const unknown161 = { modelNumber: '3940X2', modelName: 'Roku Express 4K', osVersion: '16.1.4', softwareVersion: '16.1.4', softwareBuild: '9999', buildNumber: 'ZZZ.14E09999A', kernel: '4.9.185-grsec' };
+    const pre161 = { modelNumber: 'H536X', modelName: 'PTV24G5YR2CP', osVersion: '15.3.4', softwareVersion: '15.3.4', softwareBuild: '2402', buildNumber: 'DDG.34E02402A' };
+
+    const routingU = evaluatePortalRouting(unknown161, KERNELS);
+    assert.equal(routingU.is161Plus, true); assert.equal(routingU.portalRootValidated, false);
+    const logs = [];
+    const pr = await runPortalDclProbe(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass,
+      onLog: (m, lv) => logs.push([lv, m]),
+    });
+    assert.equal(pr.ok, true, pr.error); assert.equal(pr.uid33, true); assert.equal(pr.uid, '33');
+    assert.ok(pr.commands.find((c) => c.id === 'id')?.output.includes('uid=33'));
+    assert.ok(pr.commands.find((c) => c.id === 'uname')?.output.includes('4.9.185-grsec'));
+    // no root helper / GhostLock was executed or uploaded
+    assert.equal(mock.state.rootReady, false); assert.equal(mock.state.rootArgs, '');
+    assert.equal(mock.state.handoffRan, false);
+    for (const inst of mock.state.installs) {
+      const z = unzipSync(new Uint8Array(mock.state.files.get(inst.suffix)));
+      assert.equal(z.p, undefined); assert.equal(z.r, undefined);
+      assert.ok(z.manifest && z['data.bin']);
+    }
+    // automated root on unknown 16.1 fails closed before any upload
+    const before = mock.state.installs.length;
+    const blocked = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device: unknown161, kernelsDoc: KERNELS, helperBytes,
+    });
+    assert.equal(blocked.ok, false); assert.equal(mock.state.installs.length, before);
+    assert.equal(mock.state.rootReady, false);
+
+    // pre-16.1 choosing portal: generic probe works; root blocked (never runs 16.1 helper)
+    const prPre = await runPortalDclProbe(transport, { host: '127.0.0.1', portalPort: mock.portalPort, password: pass });
+    assert.equal(prPre.ok, true); assert.equal(prPre.uid33, true);
+    const blockedPre = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device: pre161, kernelsDoc: KERNELS, helperBytes,
+    });
+    assert.equal(blockedPre.ok, false); assert.equal(mock.state.rootReady, false);
+    assert.equal(logs.map((x) => x.join(' ')).join('\n').includes(pass), false);
   } finally { await mock.close(); }
 });

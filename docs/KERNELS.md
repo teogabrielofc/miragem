@@ -448,7 +448,7 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   (`stamp_mode=classic`, `stamp_shift=0`; 23 offsets iguais ao 3930BR 16.0.4
   exceto `rb_erase=0xc0386774` `+0x40`; `task_comm=0x3b8` em
   `root_chain`) para `real_cred/cred=init_cred`, `task->fs=init_fs` e shell
-  root em RAM na porta 23230. Validado `read`/`root`/`chroot-escape` na
+  root em RAM na porta 23230 (helper com `__per_cpu_offset[0]` lido dinamicamente via GhostLock+uname; MD5 `4f021858aae05bbe7fd0627492a16f71`). Validado `read`/`root`/`chroot-escape` na
   Express 16.1.4 do proprietário; **superroot (`verified: []`,
   `lock_optional:false`), persistência e o handoff opcional
   manager/SSH (melhor esforço) não foram validados** no 16.1.4. Requer dev

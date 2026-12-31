@@ -4,6 +4,7 @@ import { base64ToBytes, utf8Decode } from './bytes.js';
 import { t } from './i18n.js';
 import { GITHUB_RELEASES_API, MIRAGEM_APP_VERSION, APP_VERSION } from './guides.js';
 import { modelMatchesTarget } from './kernels.js';
+import { evaluateMethodRouting, isRoku161OrNewer, deviceOsVersion } from './method_routing.js';
 
 export function parseVersion(v) {
   const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/i.exec(String(v ?? '').trim());
@@ -151,18 +152,40 @@ export function evaluateSupport({ summary = {}, deviceInfo = null, kernelsDoc = 
   const uafKnown = uafMatches.length > 0;
   const portalTarget = kernelMatches.find((x) => x.root_method === 'dev-portal-dcl-ghostlock' || x.parsejson_uaf === 'patched') || null;
   const portalOnly = !!(portalTarget && kernelMatches.length === 1);
-  const kind = portalOnly ? 'portal' : (supported ? 'supported' : 'port');
+  let routeOs = deviceOsVersion({ softwareVersion: osVersion, osVersion });
+  if (!routeOs && portalOnly && portalTarget?.os) routeOs = String(portalTarget.os).split('.').slice(0, 3).join('.');
+  if (!routeOs && buildNumber) {
+    const bt = (kernelsDoc?.targets || []).find((x) => x && x.parsejson_uaf === 'patched' && x.build && (buildNumber === x.build || buildNumber.startsWith(x.build + '_') || buildNumber.includes(x.build)));
+    if (bt) routeOs = String(bt.os || '').split('.').slice(0, 3).join('.');
+  }
+  if (!routeOs) {
+    const bt = (targetsDoc?.targets || []).find((x) => x && x.parsejson_uaf === 'patched' && x.build && buildNumber && (buildNumber === x.build || buildNumber.startsWith(x.build + '_') || buildNumber.includes(x.build)));
+    if (bt) routeOs = String(bt.os || '').split('.').slice(0, 3).join('.');
+  }
+  const is161Plus = portalOnly || isRoku161OrNewer({ softwareVersion: routeOs, osVersion: routeOs });
+  const routing = evaluateMethodRouting(
+    { softwareVersion: routeOs, osVersion: routeOs },
+    { portalRootValidated: portalOnly, portalRootTargetId: portalTarget?.id || null, portalRootReason: portalOnly ? '' : (is161Plus ? 'unvalidated_target' : 'requires_validated_target') },
+  );
+  const portalGeneric = !!(is161Plus && !portalOnly);
+  const kind = portalOnly ? 'portal' : (portalGeneric ? 'portal-generic' : (supported ? 'supported' : 'port'));
   const base = {
     supported,
     kind,
-    titleKey: portalOnly ? 'supportPortalTitle' : (supported ? 'supportSupportedTitle' : 'supportPortTitle'),
-    messageKey: portalOnly ? 'supportPortalMsg' : (supported ? 'supportSupportedMsg' : 'supportPortMsg'),
-    instructionKey: portalOnly ? 'supportPortalInstruction' : (supported ? 'supportSupportedInstruction' : 'supportPortInstruction'),
+    titleKey: portalOnly ? 'supportPortalTitle' : (portalGeneric ? 'supportPortalGenericTitle' : (supported ? 'supportSupportedTitle' : 'supportPortTitle')),
+    messageKey: portalOnly ? 'supportPortalMsg' : (portalGeneric ? 'supportPortalGenericMsg' : (supported ? 'supportSupportedMsg' : 'supportPortMsg')),
+    instructionKey: portalOnly ? 'supportPortalInstruction' : (portalGeneric ? 'supportPortalGenericInstruction' : (supported ? 'supportSupportedInstruction' : 'supportPortInstruction')),
     targetIds: kernelMatches.map((x) => x.id),
-    uafTargetId: uafMatches[0]?.id || null,
-    uafKnown,
+    uafTargetId: is161Plus ? null : (uafMatches[0]?.id || null),
+    uafKnown: is161Plus ? false : uafKnown,
     kernelListed: supported,
-    parsejsonPatched: portalOnly,
+    parsejsonPatched: is161Plus || portalOnly,
+    is161Plus,
+    autoMethod: routing.autoMethod,
+    availableMethods: routing.availableMethods,
+    portalGenericAllowed: true,
+    portalRootValidated: portalOnly,
+    portalRootBlockedReason: routing.portalRootBlockedReason,
     rootMethod: portalOnly ? String(portalTarget.root_method || '') : '',
     portalTargetId: portalOnly ? portalTarget.id : null,
     portalExperimental: portalOnly ? portalTarget.experimental === true : false,

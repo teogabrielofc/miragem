@@ -109,7 +109,7 @@
   "root_chain": {
     "impl": "root_orch3",
     "helper": "roku161_root_orch3.arm",
-    "helper_md5": "487a43f7fc682a6317f04839fbdec27c",
+    "helper_md5": "4f021858aae05bbe7fd0627492a16f71",
     "device_uid": 33,
     "portal_root": "/cgi-bin/pkgs",
     "root_port": 23230,

@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as io from '../studio/electron/node-io.mjs';
 import { getDeviceInfo } from '../studio/www/core/ecp.js';
-import { matchRoku161Device, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp } from '../studio/www/core/portal_dcl.js';
+import { evaluatePortalRouting, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp, runPortalDclProbe } from '../studio/www/core/portal_dcl.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const transport = {
@@ -26,12 +26,13 @@ const transport = {
 };
 
 function parseArgs(argv) {
-  const out = { host: '', dryRun: false, handoff: true, timeoutMs: 90000 };
+  const out = { host: '', dryRun: false, probe: false, handoff: true, timeoutMs: 90000 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--host') out.host = argv[++i] || '';
     else if (a === '--password') out.password = argv[++i] || '';
     else if (a === '--dry-run') out.dryRun = true;
+    else if (a === '--probe') out.probe = true;
     else if (a === '--no-handoff' || a === '--root-only') out.handoff = false;
     else if (a === '--timeout-ms') out.timeoutMs = Number(argv[++i]) || 90000;
     else if (a === '--app-zip') out.appZip = argv[++i] || '';
@@ -56,9 +57,10 @@ async function main() {
   let args;
   try { args = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
   if (args.help || !args.host) {
-    console.log('usage: ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <tv-ip> [--dry-run] [--no-handoff] [--timeout-ms N]');
-    console.log('       (experimental dev-portal DCL; validated target 3930br-16.1.4.1227 only; no flash/MTD/update)');
-    console.log('       DCL injection is a legacy dev-portal path (old Telstra TV 2 / still in 16.1.4); other builds fail closed until a validated target exists.');
+    console.log('usage: ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <tv-ip> [--dry-run] [--probe] [--no-handoff] [--timeout-ms N]');
+    console.log('       --probe : generic dev-portal DCL uid33 probe/collection on any dev-mode Roku (never runs GhostLock/root)');
+    console.log('       root    : automated GhostLock only for validated target 3930br-16.1.4.1227 (Express 3930BR/3930X); other builds fail closed');
+    console.log('       no flash/MTD/update. DCL injection is a legacy dev-portal path (old Telstra TV 2 / still in 16.1.4).');
     process.exit(args.help ? 0 : 2);
   }
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(args.host)) { console.error('host IPv4 invalido'); process.exit(2); }
@@ -79,18 +81,30 @@ async function main() {
     modelDisplayName: d.modelName || d.friendlyModelName, osVersion: d.softwareVersion, softwareBuild: d.softwareBuild,
     buildNumber: d.buildNumber, model: d.modelNumber, hw: d.hw || '',
   };
-  const gate = matchRoku161Device(meta, kernelsDoc);
-  if (!gate.ok) {
-    console.error(`TV nao casa o alvo experimental 16.1.4.1227 (${gate.reason}); nada foi enviado.`);
-    process.exit(1);
-  }
-  const target = gate.target;
-  log(`alvo ${target.id} · build ${target.build} · OS ${target.os} · kernel ${target.kernel}`, 'ok');
+  const routing = evaluatePortalRouting(meta, kernelsDoc);
+  const gate = routing.gate || { ok: false, reason: 'no_kernels' };
+  log(`OS ${routing.osVersion || '?'} (${routing.family}) · rota=${routing.autoMethod} · metodos=${routing.availableMethods.join('+')}`, 'info');
+  if (gate.ok) log(`alvo validado ${gate.target.id} · build ${gate.target.build} · kernel ${gate.target.kernel} (root automatizado permitido)`, 'ok');
+  else log(`root automatizado bloqueado (${gate.reason || 'target'}); sonda generica uid33 disponivel via --probe`, 'warn');
   if (args.dryRun) {
     log('dry-run: somente ECP device-info; nenhum POST ao portal/TV.', 'ok');
     return;
   }
   if (!password) { console.error('defina ROKU_PORTAL_PASSWORD (senha do portal dev; nao e gravada)'); process.exit(2); }
+  if (args.probe) {
+    const probe = await runPortalDclProbe(transport, {
+      host: args.host, password,
+      onLog: (m, lv) => log(sanitize(m), lv || 'info'),
+    });
+    if (!probe.ok) { console.error(`probe falhou: ${probe.error || '?'}`); process.exitCode = 1; return; }
+    log(`probe generico ok: uid=${probe.uid || (probe.uid33 ? '33' : '?')} (sem GhostLock/root)`, probe.uid33 ? 'ok' : 'warn');
+    return;
+  }
+  if (!gate.ok) {
+    console.error(`TV nao casa o alvo validado 16.1.4.1227 (${gate.reason}); root automatizado nao foi enviado. Use --probe para sonda generica uid33.`);
+    process.exit(1);
+  }
+  const target = gate.target;
   const helperBytes = new Uint8Array(fs.readFileSync(helperPath));
   const tags = [];
   let rootOk = false;

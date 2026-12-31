@@ -146,9 +146,11 @@
             <span class="mt-sub" data-i18n="installTabR161Sub">validado no 16.1.4; injeção DCL é caminho legado do portal dev, pode existir em versões antigas</span>
           </button>
         </div>
+        <div id="method-route-note" class="hint hidden"></div>
 
         <!-- ParseJSON -->
         <div id="method-parsejson" class="method-panel active">
+          <div id="parsejson-unavailable" class="wizard-callout err hidden"></div>
           <div class="grid two">
             <div class="card">
               <div class="card-head"><h2 data-i18n="zipCardTitle">Pacote para instalar</h2><span class="tag" id="zip-tag" data-i18n="zipTagNoZip">ZIP embutido</span></div>
@@ -226,9 +228,11 @@
               <p class="lead" data-i18n="r161Lead"></p>
               <div class="hint" data-i18n="r161Warn"></div>
               <div class="hint" data-i18n="r161Credit"></div>
+              <div id="r161-generic-note" class="wizard-callout err" data-i18n="r161GenericWarn"></div>
               <label class="check-row"><input type="checkbox" id="r161-handoff" checked><span data-i18n="r161HandoffLabel"></span></label>
               <div class="btn-row">
                 <button class="btn primary" id="btn-r161-root" data-i18n="r161RootBtn"></button>
+                <button class="btn ghost" id="btn-r161-probe" data-i18n="r161ProbeBtn"></button>
                 <button class="btn ghost sm" id="btn-r161-cleanup" data-i18n="r161CleanupBtn"></button>
               </div>
               <div class="progress"><div class="bar" id="r161-bar"></div></div>

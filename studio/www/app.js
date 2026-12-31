@@ -5,7 +5,7 @@ import { base64ToBytes, bytesToBase64, utf8Encode, utf8Decode, md5, formatBytes 
 import { getDeviceInfo, getApps, getActiveApp, ecpKeypress, ecpLaunch, maskSerial, isEcpForbidden } from './core/ecp.js';
 import { probeDevice, rebuildChecks, scanSubnet, deriveSubnet, DEFAULT_PORTS, managerUrl, listApps } from './core/discovery.js';
 import { installZipViaPortal } from './core/portal.js';
-import { matchRoku161Device, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp } from './core/portal_dcl.js';
+import { evaluatePortalRouting, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp, runPortalDclProbe } from './core/portal_dcl.js';
 import { getManagerStatus, getSuperroot, getSysinfo, getDiag, pollManagerStatus, getPersistence } from './core/manager.js';
 import { U501Client, collectViaU501, dumpMtdReadonly } from './core/u501.js';
 import { parseKallsyms, evaluateCollection, buildKernelDraft, validateDraftAgainstKernels, summarizeCollection, SYMBOL_KEYS, OFFSET_KEYS } from './core/kernels.js';
@@ -67,8 +67,9 @@ const state = {
   zip: null,
   installController: null,
   lastInstallResult: null,
-  r161: { running: false, tags: [], target: null, targetVerified: false, rootPort: 0, rootVerified: false, kernelOutput: '', phase: 'idle', handoff: null },
+  r161: { running: false, tags: [], target: null, targetVerified: false, rootPort: 0, rootVerified: false, kernelOutput: '', phase: 'idle', handoff: null, probe: null },
   lastR161Tags: [],
+  methodRouting: null,
   collection: null,
   collectionEval: null,
   u501Client: null,
@@ -267,6 +268,8 @@ function applyLocale(locale, { persist = true } = {}) {
     // atualiza badge/chips com as chaves novas
     if (state.device.summary?.online) { const s = state.device.summary; $('conn-pill').textContent = t('pillOnline'); $('tv-chip').textContent = t('tvChipMeta', { model: s.modelNumber || s.model || 'TV', os: s.osFull || 'OS ?', state: s.root ? t('stateRootOn') : (s.devmode ? t('stateDevMode') : t('stateNoRoot')) }); }
     renderDetection(state.device);
+  } else if (typeof applyMethodRouting === 'function') {
+    applyMethodRouting();
   }
   renderZipInfo();
   renderInstallStatusGrid();
@@ -416,6 +419,7 @@ function renderDetection(res) {
     $('status-head').style.display = 'none';
     $('status-cards').innerHTML = '';
     $('device-detail-card').classList.add('hidden');
+    applyMethodRouting();
     return;
   }
   pill.className = 'pill ok'; pill.textContent = `${state.ip} ${t('pillOnline')}`;
@@ -467,7 +471,7 @@ function renderDetection(res) {
   }
   renderManager();
   renderInstallStatusGrid();
-  renderR161Status();
+  applyMethodRouting();
   if (state.collection) {
     state.collectionEval = evaluateCollection({ collection: state.collection, reported: reportedFromState(), kernelsDoc: state.kernelsDoc, extraSymbols: state.extraSymbols });
     renderKernelValidation();
@@ -549,6 +553,7 @@ async function doScan() {
 // INSTALAR
 // ---------------------------------------------------------------------------
 function setMethod(method) {
+  if (method === 'parsejson' && state.methodRouting?.parsejsonPatched) method = 'roku161';
   $$('.method-tab').forEach((b) => b.classList.toggle('active', b.dataset.method === method));
   $$('.method-panel').forEach((p) => p.classList.toggle('active', p.id === 'method-' + method));
   if (method === 'roku161') renderR161Status();
@@ -822,6 +827,46 @@ function renderMethodNotes() {
 // ---------------------------------------------------------------------------
 // Root 16.1 experimental (portal DCL uid33 + GhostLock 16.1)
 // ---------------------------------------------------------------------------
+function r161Routing(meta = null) {
+  return evaluatePortalRouting(meta || r161DeviceMeta(), state.kernelsDoc || { targets: [] });
+}
+function applyMethodRouting(meta = null) {
+  const routing = r161Routing(meta);
+  state.methodRouting = routing;
+  const note = $('method-route-note');
+  if (note) {
+    note.textContent = t(routing.noteKey, { os: routing.osVersion || '?' });
+    note.className = 'hint' + (routing.is161Plus ? ' warn' : '');
+    note.classList.remove('hidden');
+  }
+  const parseTab = document.querySelector('.method-tab[data-method="parsejson"]');
+  if (parseTab) {
+    const sub = parseTab.querySelector('.mt-sub');
+    if (routing.parsejsonPatched) {
+      parseTab.setAttribute('disabled', '');
+      parseTab.classList.add('disabled');
+      if (sub) { sub.setAttribute('data-i18n', 'installTabParsePatchedSub'); sub.textContent = t('installTabParsePatchedSub'); }
+    } else {
+      parseTab.removeAttribute('disabled');
+      parseTab.classList.remove('disabled');
+      if (sub) { sub.setAttribute('data-i18n', 'installTabParseSub'); sub.textContent = t('installTabParseSub'); }
+    }
+  }
+  const unavailable = $('parsejson-unavailable');
+  if (unavailable) {
+    if (routing.parsejsonPatched) {
+      unavailable.textContent = t('parsejsonPatchedCallout', { os: routing.osVersion || '?' });
+      unavailable.classList.remove('hidden');
+    } else {
+      unavailable.textContent = '';
+      unavailable.classList.add('hidden');
+    }
+  }
+  const active = document.querySelector('.method-tab.active');
+  if (routing.is161Plus && (!active || active.dataset.method !== 'roku161')) setMethod('roku161');
+  renderR161Status();
+  return routing;
+}
 const R161_PHASE_KEYS = {
   idle: 'r161StateIdle', portal: 'r161StatePortal', root: 'r161StateRoot', verify: 'r161StateVerify',
   handoff: 'r161StateHandoff', done: 'r161StateDone',
@@ -861,20 +906,27 @@ function renderR161Status() {
   }).join('');
   const bar = $('r161-bar');
   if (bar) bar.style.width = !state.r161.running ? (state.r161.phase === 'done' ? '100%' : '0%') : `${Math.min(95, 15 + order.indexOf(cur) * 20)}%`;
-  const gate = state.kernelsDoc ? matchRoku161Device(r161DeviceMeta(), state.kernelsDoc) : { ok: false, reason: 'kernels' };
+  const routing = r161Routing();
+  const gate = routing.gate || { ok: false, reason: 'no_kernels' };
   const anyTarget = (state.kernelsDoc?.targets || []).find((x) => x.root_method === 'dev-portal-dcl-ghostlock') || null;
   const tgt = gate.ok ? gate.target : anyTarget;
   const tag = $('r161-target-tag');
-  if (tag) tag.textContent = gate.ok ? tgt.id : t('r161NoTarget');
+  if (tag) tag.textContent = gate.ok ? tgt.id : t('r161GenericTag');
   const targetId = tgt ? tgt.id : '—';
   const build = gate.ok ? `${tgt.build} · OS ${tgt.os} · ${tgt.kernel}` : (anyTarget ? `${anyTarget.build} · ${anyTarget.os}` : '—');
   const dev = r161DeviceMeta();
+  const probe = state.r161.probe;
+  const probeText = probe
+    ? (probe.ok ? `uid=${probe.uid || (probe.uid33 ? '33' : '?')}` : (probe.error || t('r161ProbeFail', { err: '?' })))
+    : '—';
   const status = $('r161-status');
   if (status) {
     status.innerHTML = [
       kv(t('r161KvTarget'), gate.ok ? `${targetId} · ${tgt.build}` : t('r161NoTarget'), gate.ok ? 'ok' : 'warn'),
       kv(t('r161KvBuild'), build),
-      kv(t('r161KvParsejson'), tgt && tgt.parsejson_uaf === 'patched' ? t('r161ParsePatched') : '—'),
+      kv(t('r161KvParsejson'), routing.parsejsonPatched ? t('r161ParsePatched') : '—', routing.parsejsonPatched ? 'ok' : ''),
+      kv(t('r161KvRouting'), t(routing.noteKey, { os: routing.osVersion || '?' }), routing.is161Plus ? 'warn' : '', 'wide'),
+      kv(t('r161KvProbe'), probeText, probe ? (probe.ok && probe.uid33 ? 'ok' : 'warn') : ''),
       kv(t('r161KvRootShell'), state.r161.rootVerified ? `tcp/${state.r161.rootPort} · uid=0` : '—', state.r161.rootVerified ? 'ok' : ''),
       kv(t('r161KvManager'), state.device?.summary?.managerOnline ? t('bOn') : t('bOff')),
       kv(t('r161KvSsh'), state.device?.summary?.sshOpen ? t('bOpen') : t('bClosed')),
@@ -883,8 +935,18 @@ function renderR161Status() {
       kv(t('dModelNumber'), dev.modelNumber || '—'), kv(t('dModelName'), dev.modelName || '—'),
     ].join('');
   }
+  const genericNote = $('r161-generic-note');
+  if (genericNote) {
+    genericNote.classList.toggle('hidden', !!gate.ok);
+    if (!gate.ok) genericNote.textContent = t('r161GenericWarn');
+  }
   const btn = $('btn-r161-root');
-  if (btn) btn.disabled = !!(state.r161.running || !gate.ok);
+  if (btn) {
+    btn.disabled = !!(state.r161.running || !gate.ok);
+    btn.title = !gate.ok ? t('r161RootBlocked', { reason: gate.reason || '?' }) : '';
+  }
+  const probeBtn = $('btn-r161-probe');
+  if (probeBtn) probeBtn.disabled = !!state.r161.running;
   const cleanBtn = $('btn-r161-cleanup');
   if (cleanBtn) cleanBtn.disabled = !!state.r161.running;
 }
@@ -897,7 +959,7 @@ async function runRoku161() {
   state.ip = ip; state.digestPass = pass; state.digestUser = $('digest-user').value.trim() || 'rokudev';
   lsSet('miragem.ip', ip); lsSet('miragem.digestPass', pass); lsSet('miragem.digestUser', state.digestUser);
   if (!state.kernelsDoc) { try { const kr = await transport.readResource('kernels.json'); state.kernelsDoc = JSON.parse(utf8Decode(base64ToBytes(kr.base64))); } catch { /* ignore */ } }
-  const gate = matchRoku161Device(r161DeviceMeta(), state.kernelsDoc);
+  const gate = r161Routing().gate;
   if (!gate.ok) {
     const msg = t('r161ErrDeviceMismatch', { reason: gate.reason || '?' });
     rlog(msg, 'error'); toast(msg, 'err'); setMethod('roku161'); renderR161Status(); return;
@@ -961,6 +1023,44 @@ async function runRoku161() {
       try { await cleanupRoku161Temp(transport, ip, { port: state.r161.rootPort || 23230, tags: state.r161.tags }); } catch { /* best effort */ }
     }
     state.r161.running = false;
+    renderR161Status();
+  }
+}
+async function runR161Probe() {
+  if (state.r161.running) return;
+  const ip = $('ip-input').value.trim() || state.ip;
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) { toast(t('installInvalidIpToast'), 'err'); return; }
+  const pass = $('digest-pass').value;
+  if (!pass) { toast(t('r161NeedPass'), 'err'); rlog(t('digestPassRequired'), 'error'); $('digest-pass').focus(); return; }
+  state.ip = ip; state.digestPass = pass; state.digestUser = $('digest-user').value.trim() || 'rokudev';
+  lsSet('miragem.ip', ip); lsSet('miragem.digestPass', pass); lsSet('miragem.digestUser', state.digestUser);
+  if (!state.kernelsDoc) { try { const kr = await transport.readResource('kernels.json'); state.kernelsDoc = JSON.parse(utf8Decode(base64ToBytes(kr.base64))); } catch { /* ignore */ } }
+  const routing = r161Routing();
+  state.r161.running = true; state.r161.phase = 'portal'; state.r161.probe = null;
+  renderR161Status();
+  rlog(t('r161ProbeRun'), 'info');
+  try {
+    const res = await runPortalDclProbe(transport, {
+      host: ip, portalPort: 80, username: state.digestUser, password: pass,
+      onLog: (m, lv) => rlog(m, lv || 'info'),
+    });
+    state.r161.probe = res;
+    if (res.ok) {
+      const uid = res.uid || (res.uid33 ? '33' : '?');
+      const msg = routing.portalRootValidated
+        ? t('r161ProbeDoneValidated', { uid, id: routing.portalRootTargetId })
+        : t('r161ProbeOk', { uid });
+      rlog(msg, res.uid33 ? 'ok' : 'warn'); toast(msg, res.uid33 ? 'ok' : 'warn');
+    } else {
+      const msg = t('r161ProbeFail', { err: res.error || '?' });
+      rlog(msg, 'error'); toast(msg, 'err');
+    }
+  } catch (e) {
+    const msg = t('r161ProbeFail', { err: e.message || e });
+    state.r161.probe = { ok: false, error: e.message || String(e), uid33: false };
+    rlog(msg, 'error'); toast(msg, 'err');
+  } finally {
+    state.r161.running = false; state.r161.phase = 'idle';
     renderR161Status();
   }
 }
@@ -1945,6 +2045,7 @@ function bind() {
   $('btn-ginga-installer').onclick = gingaOpenInstaller;
 
   if ($('btn-r161-root')) $('btn-r161-root').onclick = runRoku161;
+  if ($('btn-r161-probe')) $('btn-r161-probe').onclick = runR161Probe;
   if ($('btn-r161-cleanup')) $('btn-r161-cleanup').onclick = r161Cleanup;
   if ($('btn-clear-r161-log')) $('btn-clear-r161-log').onclick = () => clearSectionLog('r161-log');
   if ($('btn-open-r161')) $('btn-open-r161').onclick = openR161Method;
@@ -2162,9 +2263,10 @@ function renderWizardSupport() {
   const portal = sup.kind === 'portal' || sup.parsejsonPatched === true;
   parts.push(`<div class="wizard-status-card"><h3>${esc(t(sup.titleKey))}</h3><p>${esc(t(sup.messageKey))}</p><div class="wizard-callout ${sup.supported ? (portal ? 'warn' : 'ok') : ''}">${esc(t(sup.instructionKey))}</div>`);
   if (sup.targetIds?.length) parts.push(`<div class="hint">${esc(t('wizardSupportTargets', { ids: sup.targetIds.join(', ') }))}</div>`);
+  if (!sup.is161Plus) parts.push(`<div class="hint">${esc(t('supportBothMethodsHint'))}</div>`);
   if (portal) {
-    parts.push(`<div class="wizard-callout">${esc(t('wizardSupportPortalHint'))}</div>`);
-    parts.push(`<div class="wizard-callout err">${esc(t('r161Warn'))}</div>`);
+    parts.push(`<div class="wizard-callout">${esc(t(sup.kind === 'portal-generic' ? 'wizardSupportPortalGenericHint' : 'wizardSupportPortalHint'))}</div>`);
+    if (sup.kind !== 'portal-generic') parts.push(`<div class="wizard-callout err">${esc(t('r161Warn'))}</div>`);
   } else if (sup.supported) {
     parts.push(`<div class="wizard-callout ok">${esc(t('supportSupportedInstruction'))}</div>`);
   } else {
@@ -2212,10 +2314,12 @@ function wizardActionsHtml() {
     const ready = canContinueAppStep(au);
     right.push(`<button class="btn primary" data-wact="next" ${(!ready || busy) ? 'disabled' : ''}>${esc(t('wizardNextBtn'))}</button>`);
   } else if (ob.step === 5) {
-    if (ob.support?.supported) {
-      if (ob.support.kind === 'portal' || ob.support.parsejsonPatched) {
-        right.push(`<button class="btn primary sm" data-wact="goto-r161" ${busy ? 'disabled' : ''}>${esc(t('wizardOpenR161Btn'))}</button>`);
-      }
+    if (ob.support?.parsejsonPatched) {
+      right.push(`<button class="btn primary sm" data-wact="goto-r161" ${busy ? 'disabled' : ''}>${esc(t('wizardOpenR161Btn'))}</button>`);
+      right.push(`<button class="btn ghost sm" data-wact="check-root" ${busy ? 'disabled' : ''}>${esc(t('wizardCheckRootBtn'))}</button>`);
+      right.push(`<button class="btn primary" data-wact="next" ${busy ? 'disabled' : ''}>${esc(t('wizardNextBtn'))}</button>`);
+    } else if (ob.support?.supported) {
+      right.push(`<button class="btn ghost sm" data-wact="goto-r161" ${busy ? 'disabled' : ''}>${esc(t('wizardOpenR161Btn'))}</button>`);
       right.push(`<button class="btn ghost sm" data-wact="app-launch" ${busy ? 'disabled' : ''}>${esc(t('wizardAppLaunchBtn'))}</button>`);
       right.push(`<button class="btn ghost sm" data-wact="check-root" ${busy ? 'disabled' : ''}>${esc(t('wizardCheckRootBtn'))}</button>`);
       right.push(`<button class="btn primary" data-wact="next" ${busy ? 'disabled' : ''}>${esc(t('wizardNextBtn'))}</button>`);
@@ -3181,7 +3285,7 @@ async function enterStep5() {
   wlog(t('wizardLogSupport', { kind: sup.kind, targets: sup.targetIds.join(', ') || '—', uaf: sup.uafTargetId || '—' }), sup.supported ? 'ok' : 'warn');
   renderWizard();
   startWizardPolling();
-  if (!sup.supported) {
+  if (!sup.supported && !sup.is161Plus) {
     // fluxo automatico de port: tenta u501sh; se fechado, aguarda e instrui
     if (!state.onboarding.autoportTried && !state.onboarding.autoportRunning) runWizardAutoport();
   }
@@ -3608,7 +3712,7 @@ async function init() {
   renderZipInfo();
   renderInstallStages();
   renderInstallStatusGrid();
-  renderR161Status();
+  applyMethodRouting();
   renderKeypadReady();
   renderWizardSequence();
   renderManagerHub();
