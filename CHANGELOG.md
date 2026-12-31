@@ -1,5 +1,8 @@
 # Changelog
 
+## Não lançado — v1.1.4 (2026-12-31)
+- **Versão:** Studio/artefatos **1.1.4** (Android `versionCode 17`/`versionName 1.1.4`); app Roku permanece **1.2.12**. Inclui Portal dev DCL 16.1 automático (root+superroot+handoff+persistência NVRAM), auto firmware/offsets, GhostLock v3 3.x do issue #11 e alvo experimental `4200x-16.1.4.1227` (fail-closed/`verified: []`).
+
 Formato inspirado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 O projeto usa versionamento semântico; cada tag `vX.Y.Z` deste repositório
 corresponde a um estado testado no H536X (Roku OS 15.0.4.5537).

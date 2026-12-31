@@ -153,7 +153,7 @@ export async function downloadOfficialFirmware(transport, {
     try {
       onLog(t('fwLogDownload', { build, url: at.viaDoh ? `DoH ${at.ip}` : FIRMWARE_HOST }), 'info');
       const r = await httpSend(transport, {
-        method: 'GET', url: at.url, headers: { Accept: '*/*', 'User-Agent': 'MiragemStudio/1.1.3', ...at.headers },
+        method: 'GET', url: at.url, headers: { Accept: '*/*', 'User-Agent': 'MiragemStudio/1.1.4', ...at.headers },
         timeoutMs, maxBytes,
       });
       if (r.status !== 200) throw new Error(t('fwErrHttp', { status: r.status }));

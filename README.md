@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-6a556f.svg"></a>
-  <img alt="Version: 1.1.3" src="https://img.shields.io/badge/version-1.1.3-2f7d5b.svg">
+  <img alt="Version: 1.1.4" src="https://img.shields.io/badge/version-1.1.3-2f7d5b.svg">
   <img alt="Roku OS 15.0.4" src="https://img.shields.io/badge/Roku%20OS-15.0.4-8a6a2f.svg">
   <img alt="Ginga + ParseJSON UAF" src="https://img.shields.io/badge/métodos-Ginga%20%2B%20ParseJSON%20UAF-a3505f.svg">
   <img alt="Studio PC + Android" src="https://img.shields.io/badge/app-PC%20%2B%20Android-4b3a55.svg">
