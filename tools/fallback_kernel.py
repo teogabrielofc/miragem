@@ -671,6 +671,8 @@ class KernelAnalyzer:
                 "superroot": {"method": "ghostlock-u32-write", "grsec_block": "TODO",
                               "grsec_lock": "TODO", "flags": {}, "apply": APPLY_FLAGS},
                 "evidence": evidence, "todos": [{"field": "*", "why": "capstone ausente: " + self.cap_error}],
+                "portal": {"init_uts_ns": "TODO", "task_comm_offset": "TODO", "evidence": {},
+                           "todos": [{"field": "*", "why": "capstone ausente: " + self.cap_error}]},
                 "details": details}
 
         def mark_todo(field, e, method=""):
@@ -1267,11 +1269,107 @@ class KernelAnalyzer:
         for k in required:
             offsets.setdefault(k, "TODO")
 
+        # Portal dev DCL/root_orch3: init_uts_ns (init_nsproxy.uts_ns) + task->comm
+        # Ficam em analysis.portal (nao alteram os 23 offsets do schema).
+        portal = {"init_uts_ns": "TODO", "task_comm_offset": "TODO"}
+        portal_evidence = {}
+        portal_todos = []
+        try:
+            ns = offsets.get("init_nsproxy")
+            if not isinstance(ns, int):
+                raise ValueError("init_nsproxy ausente")
+            o = self.va_off(ns + 4)
+            if o < 0 or o > len(self.raw) - 4:
+                raise ValueError("init_nsproxy+4 fora da imagem")
+            uts = self.u32(o)
+            if not self.is_kaddr(uts):
+                raise ValueError("init_nsproxy.uts_ns nao e endereco de kernel: 0x%x" % uts)
+            uo = self.va_off(uts)
+            if uo < 0 or uo > len(self.raw) - 8:
+                raise ValueError("init_uts_ns fora da imagem: 0x%x" % uts)
+            name = self.cstr(uts + 4)
+            if not (name and name.startswith("Linux")):
+                raise ValueError("init_uts_ns sem assinatura 'Linux' em +4 (0x%x)" % uts)
+            portal["init_uts_ns"] = uts
+            portal_evidence["init_uts_ns"] = (
+                "init_nsproxy(0x%x)+4 aponta para init_uts_ns 0x%x; assinatura '%s' em +4" % (
+                    ns, uts, name[:16]))
+        except Exception as e:
+            portal_todos.append({"field": "init_uts_ns", "why": "derivacao estatica falhou: %s" % e,
+                                 "method": "init_nsproxy+4 -> uts_ns + assinatura Linux"})
+            self.log("[warn] init_uts_ns: %s" % e)
+        try:
+            copy_names = {self.syms.get(x) for x in ("strlcpy", "strncpy", "strscpy", "memcpy", "memmove")}
+            copy_names.discard(None)
+            cands = []
+            for fname, argreg in (("__set_task_comm", "r0"), ("__get_task_comm", "r2")):
+                insns = self.disasm(fname, 0x200)
+                if not insns:
+                    continue
+                aliases = {argreg}
+                for ins in insns[:16]:
+                    if (ins.mnemonic.startswith("mov") and len(ins.operands) == 2 and
+                            ins.operands[0].type == 1 and ins.operands[1].type == 1):
+                        dst = ins.reg_name(ins.operands[0].reg)
+                        src = ins.reg_name(ins.operands[1].reg)
+                        if src in aliases:
+                            aliases.add(dst)
+                for idx, ins in enumerate(insns):
+                    if not ins.mnemonic.startswith("add") or len(ins.operands) < 3:
+                        continue
+                    if ins.operands[0].type != 1 or ins.operands[1].type != 1 or ins.operands[2].type != 2:
+                        continue
+                    src = ins.reg_name(ins.operands[1].reg)
+                    dst = ins.reg_name(ins.operands[0].reg)
+                    imm = ins.operands[2].imm & 0xffffffff
+                    if src not in aliases or not (0x100 <= imm < 0x1000) or (imm & 3):
+                        continue
+                    if fname == "__get_task_comm" and dst != "r1":
+                        continue
+                    hit = False
+                    for j in range(idx + 1, min(len(insns), idx + 10)):
+                        y = insns[j]
+                        if (y.mnemonic.startswith(("mov", "add", "ldr", "sub")) and
+                                y.operands and y.operands[0].type == 1 and
+                                y.reg_name(y.operands[0].reg) == dst and j > idx + 1):
+                            break
+                        if y.mnemonic.startswith("bl") and self.branch_targets(y) in copy_names:
+                            if fname == "__set_task_comm":
+                                for k in range(idx + 1, j + 1):
+                                    z = insns[k]
+                                    if (z.mnemonic.startswith("mov") and len(z.operands) >= 2 and
+                                            z.operands[0].type == 1 and z.operands[1].type == 2 and
+                                            z.reg_name(z.operands[0].reg) == "r2" and
+                                            (z.operands[1].imm & 0xffffffff) == 0x10):
+                                        hit = True
+                                        break
+                            else:
+                                hit = True
+                            if hit:
+                                break
+                    if hit:
+                        cands.append((imm, fname))
+            uniq = sorted(set(c[0] for c in cands))
+            if len(uniq) != 1:
+                raise ValueError("candidatos task_comm=%s" % [hex(x) for x in uniq])
+            comm = uniq[0]
+            portal["task_comm_offset"] = comm
+            portal_evidence["task_comm_offset"] = (
+                "task_struct.comm+0x%x derivado de %s (add imediato + copia com len 0x10/strlcpy/strncpy)" % (
+                    comm, ", ".join(sorted(set(c[1] for c in cands)))))
+        except Exception as e:
+            portal_todos.append({"field": "task_comm_offset", "why": "derivacao estatica falhou: %s" % e,
+                                 "method": "__set_task_comm/__get_task_comm + add imediato comm"})
+            self.log("[warn] task_comm_offset: %s" % e)
+
         return {
             "offsets": offsets,
             "superroot": superroot,
             "evidence": evidence,
             "todos": todos,
+            "portal": {"init_uts_ns": portal["init_uts_ns"],
+                       "task_comm_offset": portal["task_comm_offset"],
+                       "evidence": portal_evidence, "todos": portal_todos},
             "details": {"grsec_entries": details.get("grsec_entries", [])},
         }
 

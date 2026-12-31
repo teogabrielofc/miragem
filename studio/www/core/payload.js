@@ -115,7 +115,8 @@ export function validateDerivedTarget(target) {
     if (uafState !== 'patched') errors.push('root_method dev-portal-dcl-ghostlock exige parsejson_uaf=patched');
     if (target.experimental !== true || target.hidden !== true || target.unofficial !== true) errors.push('alvo portal 16.1 exige experimental/hidden/unofficial=true');
     const rc = target.root_chain || {};
-    if (!isHex32(rc.init_uts_ns) || !isHex32(rc.v_rq) || !rc.helper_md5 || !Number.isInteger(rc.root_port)) errors.push('root_chain incompleto no alvo portal 16.1');
+    if (!isHex32(rc.init_uts_ns) || !isHex32(rc.task_comm_offset) || !rc.helper_md5 || !Number.isInteger(rc.root_port)) errors.push('root_chain incompleto no alvo portal 16.1');
+    if (rc.v_rq !== undefined && rc.v_rq !== null && rc.v_rq !== 'TODO' && !isHex32(rc.v_rq)) errors.push('root_chain.v_rq invalido');
   }
   if (legacy && glv === 1) {
     for (const k of PAYLOAD_V2_OFFSET_KEYS) {

@@ -21,7 +21,7 @@ import { parseDigestChallenge, buildDigestAuthorization, getWwwAuthenticate, ran
 import { buildMultipart } from './multipart.js';
 import { t } from './i18n.js';
 import { matchTargets, modelMatchesTarget, targetModelIds } from './kernels.js';
-import { targetEnvFromTarget, isHex32 } from './payload.js';
+import { targetEnvFromTarget, isHex32, validateDerivedTarget } from './payload.js';
 import { evaluateMethodRouting, deviceOsVersion } from './method_routing.js';
 
 export const DCL_MAX_SUFFIX = 117;
@@ -306,13 +306,50 @@ function hexArg(value, name) {
   return '0x' + n.toString(16);
 }
 
-/** Target lookup + strict fail-closed gate for the 16.1.4 experimental chain. */
-export function matchRoku161Device(meta, kernelsDoc) {
+/**
+ * Checagem fail-closed dos campos necessarios para aplicar root via portal.
+ * Retorna missing/errors/validated; alvo derivado so e aceito no opt-in explicito.
+ */
+export function validatePortalRootTarget(target) {
+  const missing = [], errors = [], warnings = [];
+  if (!target || typeof target !== 'object') return { ok: false, missing: ['target'], errors, warnings, validated: false };
+  const v = validateDerivedTarget(target);
+  missing.push(...(v.missing || []));
+  errors.push(...(v.errors || []));
+  const rc = target.root_chain || {};
+  if (!isHex32(rc.init_uts_ns)) missing.push('root_chain.init_uts_ns');
+  if (!isHex32(rc.task_comm_offset)) missing.push('root_chain.task_comm_offset');
+  if (!rc.helper_md5 || !/^[0-9a-f]{32}$/i.test(String(rc.helper_md5))) missing.push('root_chain.helper_md5');
+  if (!Number.isInteger(rc.root_port) || rc.root_port < 1024 || rc.root_port > 65535) missing.push('root_chain.root_port');
+  if (Array.isArray(target._todos) && target._todos.length) {
+    for (const x of target._todos) if (x && x.field) missing.push(`todo.${x.field}`);
+  }
+  if (Array.isArray(target._todo) && target._todo.length) missing.push('_todo');
+  const validated = !!(
+    !target.unvalidated && !target._draft && !target._unverified && !rc.unvalidated &&
+    Array.isArray(target.verified) && target.verified.includes('root')
+  );
+  if (!validated) warnings.push('unvalidated_derived_target');
+  const outMissing = [...new Set(missing)];
+  const outErrors = [...new Set(errors)];
+  return { ok: outMissing.length === 0 && outErrors.length === 0, missing: outMissing, errors: outErrors, warnings, validated };
+}
+
+/** Target lookup + strict fail-closed gate (validated target in kernels.json). */
+export function matchRoku161Device(meta, kernelsDoc, { acceptUnvalidated = false } = {}) {
   const targets = kernelsDoc?.targets || [];
   const candidates = targets.filter((x) => x && x.root_method === ROKU161_ROOT_METHOD && x.parsejson_uaf === 'patched');
   const reasons = [];
   if (!candidates.length) return { ok: false, target: null, reason: 'target_absent' };
   for (const target of candidates) {
+    const rc = target.root_chain || {};
+    const isDerived = target.unvalidated === true || target._draft === true || target._unverified === true || rc.unvalidated === true;
+    if (isDerived && !acceptUnvalidated) { reasons.push('unvalidated_target'); continue; }
+    if (!acceptUnvalidated) {
+      if (!Array.isArray(target.verified) || !target.verified.includes('root')) { reasons.push('not_validated'); continue; }
+      const readiness = validatePortalRootTarget(target);
+      if (!readiness.ok) { reasons.push('root_chain_incomplete'); continue; }
+    }
     if (target.hidden !== true || target.experimental !== true || target.unofficial !== true) { reasons.push('target_flags'); continue; }
     const summary = meta || {};
     const osVersion = String(summary.osVersion || summary.os || summary.softwareVersion || '');
@@ -340,7 +377,11 @@ export function matchRoku161Device(meta, kernelsDoc) {
     };
     const match = matchTargets(fullMeta, { targets: [target] });
     if (!match.matched.length) { reasons.push('match'); continue; }
-    return { ok: true, target, checks: match.best.checks, reason: '' };
+    if (acceptUnvalidated) {
+      const readiness = validatePortalRootTarget(target);
+      if (!readiness.ok) { reasons.push('root_chain_incomplete'); continue; }
+    }
+    return { ok: true, target, checks: match.best.checks, reason: '', unvalidated: isDerived };
   }
   return { ok: false, target: null, reason: [...new Set(reasons)].join(',') || 'no_match' };
 }
@@ -453,22 +494,34 @@ export function roku161RootArgs(target) {
     if (!/^0x[0-9a-fA-F]{1,8}$/.test(s)) throw new Error(t('r161ErrTargetInvalid', { reason: `root_chain/${name}` }));
     return parseInt(s, 16) >>> 0;
   };
+  const smallOff = (value, name) => {
+    const s = String(value ?? '').trim();
+    if (!/^0x[0-9a-fA-F]{1,8}$/.test(s) && !/^\d+$/.test(s)) throw new Error(t('r161ErrTargetInvalid', { reason: `root_chain/${name}` }));
+    const n = /^0x/i.test(s) ? parseInt(s, 16) : parseInt(s, 10);
+    if (!Number.isFinite(n) || n < 0x40 || n > 0x10000 || (n & 3)) throw new Error(t('r161ErrTargetInvalid', { reason: `root_chain/${name}` }));
+    return n >>> 0;
+  };
   const pcpuAddr = parseU32(off.__per_cpu_offset, '__per_cpu_offset');
   if (pcpuAddr < 0xc0000004) throw new Error(t('r161ErrTargetInvalid', { reason: 'root_chain/__per_cpu_offset' }));
-  const rqCurr = parseInt(String(off.rq_curr ?? '0x4a8'), 16);
-  if (!Number.isFinite(rqCurr) || rqCurr < 0x40 || rqCurr > 0x10000 || (rqCurr & 3)) {
-    throw new Error(t('r161ErrTargetInvalid', { reason: 'root_chain/rq_curr' }));
-  }
+  const rqCurr = smallOff(off.rq_curr ?? '0x4a8', 'rq_curr');
+  let vRq = '0x0';
+  if (rc.v_rq !== undefined && rc.v_rq !== null && rc.v_rq !== 'TODO') vRq = hexArg(rc.v_rq, 'v_rq');
   return [
     hexArg(off.init_nsproxy, 'init_nsproxy'),
     hexArg(off.init_cred, 'init_cred'),
     hexArg(off.init_fs, 'init_fs'),
     hexArg(rc.init_uts_ns, 'init_uts_ns'),
     hexArg(off.panic_on_oops, 'panic_on_oops'),
-    hexArg(rc.v_rq, 'v_rq'),
+    vRq,
     hexArg(off.runqueues, 'runqueues'),
     '0x' + ((pcpuAddr - 4) >>> 0).toString(16),
     '0x' + (rqCurr >>> 0).toString(16),
+    hexArg(off.init_task, 'init_task'),
+    '0x' + smallOff(off.task_fs, 'task_fs').toString(16),
+    '0x' + smallOff(off.task_real_cred, 'task_real_cred').toString(16),
+    '0x' + smallOff(off.task_cred, 'task_cred').toString(16),
+    '0x' + smallOff(rc.task_comm_offset, 'task_comm_offset').toString(16),
+    String(rc.root_port),
   ];
 }
 
@@ -532,6 +585,7 @@ async function waitRootPort(transport, host, port, timeoutMs, signal) {
 export async function runRoku161PortalRoot(transport, {
   host, portalPort = 80, username = 'rokudev', password = '',
   device = null, kernelsDoc = null, helperBytes = null,
+  derivedTarget = null, allowUnvalidated = false, confirmUnvalidated = false,
   onLog = defaultLogger, onStage = () => {}, signal = null,
   rootTimeoutMs = 90000, uploadRetries = 4,
 } = {}) {
@@ -539,16 +593,30 @@ export async function runRoku161PortalRoot(transport, {
   const t0 = nowMs();
   const log = (msg, level = 'info') => { const e = { t: nowMs() - t0, level, msg }; logs.push(e); try { onLog(msg, level, e); } catch { /* ignore */ } };
   const stage = (s) => { try { onStage(s); } catch { /* ignore */ } };
-  const result = { ok: false, root: false, rootVerified: false, targetVerified: false, target: null, rootPort: 0, output: '', logs, error: '', tempTags: [] };
+  const result = { ok: false, root: false, rootVerified: false, targetVerified: false, target: null, rootPort: 0, output: '', logs, error: '', tempTags: [], unvalidated: false };
   try {
     if (!host) throw new Error(t('portalErrNoHost'));
     const pass = password == null ? '' : String(password);
     if (!pass) throw new Error(t('digestPassRequired'));
-    if (!kernelsDoc) throw new Error(t('r161ErrNoKernels'));
-    const gate = matchRoku161Device(device || {}, kernelsDoc);
-    if (!gate.ok) throw new Error(t('r161ErrDeviceMismatch', { reason: gate.reason || '?' }));
-    const target = gate.target;
+    if (!kernelsDoc && !derivedTarget) throw new Error(t('r161ErrNoKernels'));
+    let gate = matchRoku161Device(device || {}, kernelsDoc || { targets: [] });
+    let target = gate.target;
+    let unvalidatedTarget = false;
+    if (!gate.ok) {
+      if (!allowUnvalidated || !confirmUnvalidated) {
+        throw new Error(t('r161ErrDeviceMismatch', { reason: gate.reason || '?' }));
+      }
+      if (!derivedTarget) throw new Error(t('r161ErrUnvalidatedNeedsTarget'));
+      const readiness = validatePortalRootTarget(derivedTarget);
+      if (!readiness.ok) throw new Error(t('r161ErrTargetInvalid', { reason: [...readiness.missing, ...readiness.errors].slice(0, 6).join(', ') || 'derived' }));
+      gate = matchRoku161Device(device || {}, { targets: [derivedTarget] }, { acceptUnvalidated: true });
+      if (!gate.ok) throw new Error(t('r161ErrDeviceMismatch', { reason: gate.reason || '?' }));
+      target = gate.target;
+      unvalidatedTarget = true;
+      log(t('r161LogUnvalidatedWarn', { id: target.id || '?', build: target.build || '?' }), 'warn');
+    }
     result.target = target;
+    result.unvalidated = unvalidatedTarget;
     verifyRoku161Helper(target, helperBytes);
     const args = roku161RootArgs(target);
     const rootPort = Number(target.root_chain.root_port) || ROKU161_ROOT_PORT;

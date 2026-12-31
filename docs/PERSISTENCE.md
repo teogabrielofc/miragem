@@ -46,6 +46,8 @@
 > genérico/`G000X`/`E450AC58R`); o app só gera/instala o env depois de confirmar
 > o modelo específico.
 
+> **Roku OS 16.1.4 / portal DCL (`3930br-16.1.4.1227`): persistência permanece fail-closed.** Em 2026-12-31 o root/superroot/handoff 16.1.4 foram validados em RAM, mas o boot V2 executa `gx_bind_soft esc` (ParseJSON UAF, **corrigido no 16.1**) para recuperar uid 33; não há caminho de boot equivalente via portal DCL sem embutir senha do portal, e `tools/root_persist.sh`/`root_persist_tv.sh` recusam explicitamente `root_method=dev-portal-dcl-ghostlock`/`parsejson_uaf=patched`. Nenhum hook V2 foi instalado no 16.1.4; não reivindicar persistência nesse alvo.
+
 ## 1. Como o mecanismo é detectado (capacidade, não modelo)
 
 A checagem é **somente leitura** e procura o mecanismo real na TV:

@@ -124,7 +124,7 @@ para coleta/port).
 | `offsets` | object | tabela abaixo; valores hex em string para não perder formatação |
 | `root_method` | string | opcional; `dev-portal-dcl-ghostlock` só no alvo experimental 16.1.4.1227 (exige `parsejson_uaf=patched`, `hidden/experimental/unofficial=true` e `root_chain`) |
 | `parsejson_uaf` | string | opcional; `patched` (16.1.4) ou `vulnerable`; `patched` significa que o app ParseJSON não se aplica |
-| `root_chain` | object | metadados do helper `root_orch3` 16.1 (`helper`, `helper_md5`, `root_port`, `task_comm_offset`, `init_uts_ns`, `v_rq`, `pcpu0_offset`, `rq0`) |
+| `root_chain` | object | metadados do helper `root_orch3` (`helper`, `helper_md5`, `root_port`, `task_comm_offset`, `init_uts_ns`, `v_rq`, `pcpu0_offset`, `rq0`; `init_uts_ns` e `task_comm_offset` agora são derivados estaticamente do kernel — `init_nsproxy+4` + assinatura Linux e `__set_task_comm`/`__get_task_comm` — e ficam `TODO`/fail-closed se faltarem). Alvos derivados incluem `unvalidated:true`/`root_chain.unvalidated:true` e `verified:[]` |
 
 ### 1.1 `offsets`
 
@@ -448,14 +448,20 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   (`stamp_mode=classic`, `stamp_shift=0`; 23 offsets iguais ao 3930BR 16.0.4
   exceto `rb_erase=0xc0386774` `+0x40`; `task_comm=0x3b8` em
   `root_chain`) para `real_cred/cred=init_cred`, `task->fs=init_fs` e shell
-  root em RAM na porta 23230 (helper com `__per_cpu_offset[0]` lido dinamicamente via GhostLock+uname; MD5 `4f021858aae05bbe7fd0627492a16f71`). Validado `read`/`root`/`chroot-escape` na
-  Express 16.1.4 do proprietário; **superroot (`verified: []`,
-  `lock_optional:false`), persistência e o handoff opcional
-  manager/SSH (melhor esforço) não foram validados** no 16.1.4. Requer dev
+  root em RAM na porta 23230 (helper com `__per_cpu_offset[0]` lido dinamicamente via GhostLock+uname; MD5 `8d03accf6d2838d10e7471a5bdde01bf`). Validado `read`/`root`/`chroot-escape` na
+  Express 16.1.4 do proprietário; **superroot em RAM validado em 2026-12-31**
+  (`superroot.verified: [mount, proc, dmesg, chmod, mknod, unix, shmat, sysctl]`;
+  12 flags zerados via `srpatch step --no-prim`, `grsec_lock` permaneceu 1;
+  `sroot_tool` via sysctl dá EPERM) e **handoff manager 8090/SSH 22
+  validado em RAM** (`root_chain.handoff_verified: [manager-8090, ssh-22]`);
+  **persistência pós-boot continua bloqueada/fail-closed no 16.1**
+  (`root_persist*.sh` recusam o target.env portal e o boot V2 usa
+  `gx_bind_soft`/ParseJSON UAF corrigido). Requer dev
   mode + senha do portal + mesma LAN; fail closed em qualquer outro
   modelo/build/kernel; sem flash/MTD/NVRAM/update/reboot. O app Roku detecta o
   alvo patched, bloqueia o caminho ParseJSON/GhostLock antigo e orienta o uso
   do Studio; o Studio/CLI implementam a cadeia em `core/portal_dcl.js` /
+  **Derivação automática/genérica:** o Studio/CLI (`core/firmware.js`) obtém o firmware oficial pelo `build-number` do ECP (`http://firmware.roku.com/<build>`, DoH/HTTP, SHA/formatos validados), analisa com o parser AImage/FIT/uImage/update.roku existente e deriva o alvo candidato do aparelho conectado; `init_uts_ns` e `task_comm_offset` são derivados estaticamente do kernel (sem valores fixos) e a derivação de `AEH.14E01227A` reproduz exatamente os offsets do alvo validado. Alvos derivados são **não validados** (`unvalidated:true`, `verified:[]`, `TODO` explícito quando faltar campo) e não passam no gate estrito; root só com opt-in explícito e confirmação, enquanto sonda/diagnóstico uid 33 funciona em qualquer TV dev-mode. `root_orch3` aceita 15 args (além do modo antigo 6/9) parametrizando todos os offsets/endereços/porta.
   `tools/roku161_portal.mjs`. Atribuição: técnica de portal DCL encontrada em
   `RebeccaSkittles/Telinux` (sem README/licença) e reimplementada de forma
   independente; nenhum binário/asset do Telinux é redistribuído; CVE-2017-11176

@@ -12,12 +12,16 @@ import { setLocale, hasKey, t } from '../www/core/i18n.js';
 import {
   DCL_MAX_SUFFIX, ROKU161_ROOT_METHOD, ROKU161_TARGET_ID,
   buildDclCommandSuffix, buildPlaceholderDclZip, buildDclZip, parseDclPortalMessages,
-  matchRoku161Device, roku161RootArgs, verifyRoku161Helper,
+  matchRoku161Device, roku161RootArgs, verifyRoku161Helper, validatePortalRootTarget,
   buildRoku161HandoffZip, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp,
   evaluatePortalRouting, runPortalDclProbe, PORTAL_PROBE_COMMANDS,
   PortalDclSession, uploadDclArchive, runDclCommand, rootShellExec,
 } from '../www/core/portal_dcl.js';
 import { evaluateSupport } from '../www/core/updates.js';
+import {
+  normalizeBuildNumber, firmwareUrlForBuild, resolveHostDoh, downloadOfficialFirmware,
+  analyzeFirmwareBytes, derivePortalTargetFromAnalysis, portalTargetReadiness,
+} from '../www/core/firmware.js';
 import { STUDIO_DIR, KERNELS, nodeTransport, listen, closeServer } from './helpers.mjs';
 
 const REPO = path.resolve(STUDIO_DIR, '..');
@@ -195,8 +199,9 @@ test('16.1 target: hidden/experimental/unofficial, exact model/build/kernel gate
   assert.equal(t161.offsets._stext, '0xc02081c0'); assert.equal(t161.offsets.task_fs, '0x468');
   assert.equal(t161.root_chain.init_uts_ns, '0xc076b2e0'); assert.equal(t161.root_chain.v_rq, '0xdfb2e324');
   assert.equal(t161.root_chain.task_comm_offset, '0x3b8');
-  assert.deepEqual(t161.verified, ['read', 'root', 'chroot-escape']);
-  assert.deepEqual(t161.superroot.verified, []);
+  assert.deepEqual(t161.verified, ['read', 'root', 'chroot-escape', 'superroot', 'handoff']);
+  assert.deepEqual(t161.superroot.verified, ['mount', 'proc', 'dmesg', 'chmod', 'mknod', 'unix', 'shmat', 'sysctl']);
+  assert.deepEqual(t161.root_chain.handoff_verified, ['manager-8090', 'ssh-22']);
   assert.equal(validateDerivedTarget(t161).ok, true);
   const envText = targetEnvFromTarget(t161);
   assert.match(envText, /^root_method=dev-portal-dcl-ghostlock$/m);
@@ -224,7 +229,8 @@ test('16.1 target: hidden/experimental/unofficial, exact model/build/kernel gate
   const helper = read('studio/www/resources/roku161_root_orch3.arm');
   assert.equal(verifyRoku161Helper(t161, helper), t161.root_chain.helper_md5);
   assert.throws(() => verifyRoku161Helper(t161, Buffer.from('x')));
-  assert.deepEqual(roku161RootArgs(t161), ['0xc0771c24', '0xc0771cd8', '0xc07780d4', '0xc076b2e0', '0xc079f76c', '0xdfb2e324', '0xc0757e80', '0xc07652ec', '0x4a8']);
+  assert.deepEqual(roku161RootArgs(t161), ['0xc0771c24', '0xc0771cd8', '0xc07780d4', '0xc076b2e0', '0xc079f76c', '0xdfb2e324', '0xc0757e80', '0xc07652ec', '0x4a8', '0xc076b4c0', '0x468', '0x4e8', '0x578', '0x3b8', '23230']);
+  assert.equal(roku161RootArgs(t161).length, 15);
   // Studio support explica ParseJSON corrigido no 16.1
   return import('../www/core/updates.js').then(({ evaluateSupport }) => {
     const sup = evaluateSupport({ summary: { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A' }, kernelsDoc: KERNELS, targetsDoc: { targets: [] } });
@@ -432,4 +438,133 @@ test('generic portal probe: uid33 works on unknown 16.1/pre-16.1 without GhostLo
     assert.equal(blockedPre.ok, false); assert.equal(mock.state.rootReady, false);
     assert.equal(logs.map((x) => x.join(' ')).join('\n').includes(pass), false);
   } finally { await mock.close(); }
+});
+
+
+test('firmware: build-number URL, DoH/HTTP download, SHA/format checks e alvo derivado igual ao 16.1.4 validado', async (t) => {
+  assert.equal(normalizeBuildNumber('AEH.14E01227A'), 'AEH.14E01227A');
+  assert.equal(normalizeBuildNumber('aeh.14e01227a_@20261223_21:29'), 'AEH.14E01227A');
+  assert.equal(normalizeBuildNumber('G1G.04E05537A'), 'G1G.04E05537A');
+  assert.equal(normalizeBuildNumber('invalido'), '');
+  assert.equal(firmwareUrlForBuild('AEH.14E01227A'), 'http://firmware.roku.com/AEH.14E01227A');
+  assert.equal(firmwareUrlForBuild('AEH.14E01227A_@20261223_21:29'), 'http://firmware.roku.com/AEH.14E01227A');
+  assert.throws(() => firmwareUrlForBuild('https://evil.example/AEH.14E01227A'), /inválido|invalid/i);
+
+  // DoH mock: resolve A e usa IP + Host header no download (sem serial/MAC/device-id)
+  const kernelCandidates = [
+    process.env.MIRAGEM_KERNEL_161,
+    path.resolve(REPO, '..', '.roku161-express', 'kernel_16.1.raw'),
+    '/home/teogabriel/roku-2/.roku161-express/kernel_16.1.raw',
+  ].filter(Boolean);
+  const kernelPath = kernelCandidates.find((p) => fs.existsSync(p));
+  if (!kernelPath) { t.skip('kernel_16.1.raw local ausente para teste de download/derivacao'); return; }
+  const rawKernel = fs.readFileSync(kernelPath);
+  const calls = [];
+  const tr = {
+    async http(req) {
+      calls.push(req);
+      if (String(req.url).startsWith('https://dns.google/resolve')) {
+        return { status: 200, headers: {}, bodyBase64: bytesToBase64(utf8Encode(JSON.stringify({ Answer: [{ type: 1, data: '127.0.0.1' }] }))) };
+      }
+      if (req.url === 'http://127.0.0.1/AEH.14E01227A') {
+        assert.equal(String(req.headers.Host || req.headers.host || ''), 'firmware.roku.com');
+        return { status: 200, headers: { 'content-length': String(rawKernel.length), 'content-type': 'application/octet-stream' }, bodyBase64: bytesToBase64(rawKernel) };
+      }
+      return { status: 404, headers: {}, bodyBase64: '' };
+    },
+  };
+  assert.deepEqual(await resolveHostDoh(tr, 'firmware.roku.com'), ['127.0.0.1']);
+  const analysis = await downloadOfficialFirmware(tr, { buildNumber: 'AEH.14E01227A', minBytes: 0, expectedSha256: 'c9695c36848c47a35ea42b6150d14c8d5b82f553edd7deffc8201f0d9820b28b', log: () => {} });
+  assert.equal(analysis.viaDoh, true); assert.equal(analysis.resolvedIp, '127.0.0.1');
+  assert.equal(analysis.build, 'AEH.14E01227A'); assert.equal(analysis.formatOk, true);
+  assert.equal(analysis.sha256, 'c9695c36848c47a35ea42b6150d14c8d5b82f553edd7deffc8201f0d9820b28b');
+  assert.ok(calls.some((c) => c.url === 'http://127.0.0.1/AEH.14E01227A'));
+  // SHA divergente falha fechado
+  await assert.rejects(() => analyzeFirmwareBytes(rawKernel, { name: 'x', expectedSha256: '0'.repeat(64), log: () => {} }), /SHA-256|divergente|mismatch/i);
+  // HTML/erro HTTP falha fechado no download
+  const htmlTr = { async http() { return { status: 200, headers: { 'content-type': 'text/html' }, bodyBase64: bytesToBase64(utf8Encode('<html>not firmware</html>')) }; } };
+  await assert.rejects(() => downloadOfficialFirmware(htmlTr, { buildNumber: 'AEH.14E01227A', preferDoh: false, minBytes: 0 }), /HTML|pequeno|small|download/i);
+
+  const helper = read('studio/www/resources/roku161_root_orch3.arm');
+  const helperMd5 = md5(helper);
+  const device = { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A', model: '3930BR' };
+  const dr = derivePortalTargetFromAnalysis(analysis, { device, helperMd5, knownDoc: KERNELS });
+  const known = KERNELS.targets.find((x) => x.id === ROKU161_TARGET_ID);
+  for (const [k, v] of Object.entries(known.offsets)) assert.equal(dr.target.offsets[k], v, k);
+  assert.equal(dr.target.root_chain.init_uts_ns, known.root_chain.init_uts_ns);
+  assert.equal(dr.target.root_chain.task_comm_offset, known.root_chain.task_comm_offset);
+  assert.equal(dr.target.root_chain.helper_md5, helperMd5);
+  assert.equal(dr.target.unvalidated, true); assert.equal(dr.target.verified.length, 0);
+  assert.equal(dr.readiness.ok, true); assert.equal(dr.readiness.validated, false);
+  assert.ok(dr.readiness.warnings.includes('unvalidated_derived_target'));
+  const c161 = dr.compare.find((x) => x.known_target === ROKU161_TARGET_ID);
+  assert.equal(c161.exact_match, true, JSON.stringify(c161));
+  // gate estrito NAO aceita alvo derivado; opt-in aceita e args completos saem do alvo
+  assert.equal(matchRoku161Device(device, { targets: [dr.target] }).ok, false);
+  assert.equal(matchRoku161Device(device, { targets: [dr.target] }).reason, 'unvalidated_target');
+  assert.equal(matchRoku161Device(device, { targets: [dr.target] }, { acceptUnvalidated: true }).ok, true);
+  const args = roku161RootArgs(dr.target);
+  assert.equal(args.length, 15);
+  assert.equal(args[5], '0x0'); // v_rq dinamico (nao usado no modo 15 args)
+  assert.equal(args[9], known.offsets.init_task);
+  assert.equal(args[10], known.offsets.task_fs);
+  assert.equal(args[11], known.offsets.task_real_cred);
+  assert.equal(args[12], known.offsets.task_cred);
+  assert.equal(args[13], known.root_chain.task_comm_offset);
+  assert.equal(args[14], '23230');
+});
+
+test('alvo derivado/nao validado: root fail-closed sem opt-in e com campos TODO; sonda/probe genérico continua', async () => {
+  const base = cloneTarget();
+  const derived = {
+    ...base,
+    id: '3930br-16.1.4.1227',
+    unvalidated: true, _draft: true, _unverified: true, verified: [],
+    root_chain: { ...base.root_chain, unvalidated: true, derived: true, v_rq: 'TODO' },
+  };
+  const device = { modelNumber: '3930BR', modelName: 'EXPRESS', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: 'AEH.14E01227A' };
+  const strict = matchRoku161Device(device, { targets: [derived] });
+  assert.equal(strict.ok, false); assert.equal(strict.reason, 'unvalidated_target');
+  assert.equal(validatePortalRootTarget(derived).ok, true);
+  assert.equal(validatePortalRootTarget(derived).validated, false);
+  const missing = JSON.parse(JSON.stringify(derived));
+  missing.root_chain.task_comm_offset = 'TODO';
+  assert.equal(validatePortalRootTarget(missing).ok, false);
+  assert.ok(validatePortalRootTarget(missing).missing.includes('root_chain.task_comm_offset'));
+  // runRoku161PortalRoot: sem opt-in, sem confirmacao ou com campo TODO -> falha antes de qualquer POST
+  const transport = nodeTransport();
+  const helperBytes = read('studio/www/resources/roku161_root_orch3.arm');
+  for (const opts of [
+    { derivedTarget: derived },
+    { derivedTarget: derived, allowUnvalidated: true },
+    { derivedTarget: missing, allowUnvalidated: true, confirmUnvalidated: true },
+    { derivedTarget: { ...derived, build: 'AEH.04E00853A' }, allowUnvalidated: true, confirmUnvalidated: true },
+  ]) {
+    const res = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: 1, password: pass, device, kernelsDoc: KERNELS, helperBytes,
+      ...opts,
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.root, false);
+  }
+  // derivacao sem init_uts_ns/task_comm fica com TODO explicito (nunca inventa valor)
+  const fakeAnalysis = {
+    format: 'synthetic', sha256: 'a'.repeat(64),
+    main: {
+      origin: 'synthetic', container: 'raw', base: '0xc0208000', raw_kernel_sha256: 'b'.repeat(64), raw_kernel_md5: 'c'.repeat(32),
+      kernel_info: { version: '4.9.185-grsec' },
+      analysis: {
+        offsets: { ...base.offsets },
+        superroot: { ...base.superroot, grsec_block: 0xc0765514, grsec_lock: 0xc0765564, flags: Object.fromEntries(Object.entries(base.superroot.flags).map(([k, v]) => [k, parseInt(v, 16)])) },
+        portal: { init_uts_ns: 'TODO', task_comm_offset: 'TODO', todos: [{ field: 'init_uts_ns', why: 'x' }, { field: 'task_comm_offset', why: 'y' }] },
+        todos: [],
+      },
+    },
+  };
+  const partial = derivePortalTargetFromAnalysis(fakeAnalysis, { device, helperMd5: md5(helperBytes) });
+  assert.equal(partial.target.root_chain.init_uts_ns, 'TODO');
+  assert.equal(partial.target.root_chain.task_comm_offset, 'TODO');
+  assert.equal(partial.readiness.ok, false);
+  assert.ok(partial.readiness.missing.includes('root_chain.init_uts_ns'));
+  assert.ok(partial.readiness.missing.includes('root_chain.task_comm_offset'));
 });

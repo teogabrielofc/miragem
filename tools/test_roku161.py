@@ -71,8 +71,10 @@ def test_target_contract():
     assert t["superroot"]["grsec_block"] == "0xc0765514"
     assert t["superroot"]["grsec_lock"] == "0xc0765564"
     assert t["superroot"]["lock_optional"] is False
-    assert t["superroot"]["verified"] == []
-    assert t["verified"] == ["read", "root", "chroot-escape"]
+    assert t["superroot"]["verified"] == ["mount", "proc", "dmesg", "chmod", "mknod", "unix", "shmat", "sysctl"]
+    assert t["verified"] == ["read", "root", "chroot-escape", "superroot", "handoff"]
+    assert t["root_chain"]["handoff_verified"] == ["manager-8090", "ssh-22"]
+    assert t["superroot"]["lock_optional"] is False
     rc = t["root_chain"]
     assert rc["task_comm_offset"] == "0x3b8"
     assert rc["init_uts_ns"] == "0xc076b2e0"
@@ -106,6 +108,27 @@ def test_helper_and_resources():
     assert b"srpatch" not in handoff and b"/dev/mtd" not in handoff
     src = rd("exploit/roku161/root_orch3.c").decode()
     assert "0xc0771c24u" in src and "0xdfb2e324u" in src and "192.168" not in src
+    # helper parametrizado: defaults 16.1.4 preservados (compat 6/9 args) + args 10..15
+    for needle in ("G_RQ_IDLE", "G_TASK_FS", "G_TASK_REAL_CRED", "G_TASK_CRED", "G_COMM_OFF", "G_ROOT_PORT",
+                   "task_comm_off root_port", "argc >= 16", "argv[15]"):
+        assert needle in src, needle
+    # alvo 16.1.4 validado continua com os mesmos offsets/enderecos
+    assert t["offsets"]["task_fs"] == "0x468" and t["offsets"]["init_task"] == "0xc076b4c0"
+    assert t["root_chain"]["task_comm_offset"] == "0x3b8" and t["root_chain"]["init_uts_ns"] == "0xc076b2e0"
+    # MD5 sincronizado em todas as copias do helper
+    for rel in ("tools/roku161_root_orch3.arm", "studio/www/resources/roku161_root_orch3.arm"):
+        assert md5(rd(rel)) == t["root_chain"]["helper_md5"], rel
+    # analise estatica deriva init_uts_ns/task_comm_offset do kernel 16.1 quando disponivel
+    kdir = os.environ.get("MIRAGEM_ROKU161_DIR", os.path.join(os.path.dirname(ROOT), ".roku161-express"))
+    kraw = os.path.join(kdir, "kernel_16.1.raw")
+    if os.path.isfile(kraw):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import fallback_kernel as fk
+        res = fk.analyze_raw_kernel(open(kraw, "rb").read(), origin="kernel_16.1.raw", log=lambda *a: None)
+        portal = res["analysis"]["portal"]
+        assert portal["init_uts_ns"] == int(t["root_chain"]["init_uts_ns"], 16), portal
+        assert portal["task_comm_offset"] == int(t["root_chain"]["task_comm_offset"], 16), portal
+        assert portal["todos"] == [], portal
     # Studio resources/kernels e app bin/kernels sincronizados com a raiz
     root_kj = rd("kernels.json")
     assert rd("studio/www/resources/kernels.json") == root_kj
@@ -128,7 +151,7 @@ def test_helper_and_resources():
         tj = json.loads(z.read("data/targets/3930br-16.1.4.1227.json").decode())
         assert tj["id"] == TID and tj["hidden"] is True and tj["experimental"] is True
         assert tj["root_chain"]["helper_md5"] == t["root_chain"]["helper_md5"]
-        assert t["root_chain"]["helper_md5"] == "4f021858aae05bbe7fd0627492a16f71"
+        assert t["root_chain"]["helper_md5"] == "8d03accf6d2838d10e7471a5bdde01bf"
         src_tj = json.loads(rd("apps/miragem-roku/data/targets/3930br-16.1.4.1227.json").decode())
         assert src_tj["root_chain"]["helper_md5"] == t["root_chain"]["helper_md5"]
         brs = z.read("components/MiragemScene.brs").decode()
