@@ -193,6 +193,9 @@ validate_target_env_file() {
         split("_stext init_cred tcp_wmem_data __per_cpu_offset runqueues rq_curr rq_idle task_fs task_nsproxy task_real_cred task_cred fs_root mnt_namespace_root rb_erase current_chrooted page_offset task_size thread_size grsec_block grsec_lock", req, " ")
         split("_stext init_cred tcp_wmem_data __per_cpu_offset runqueues rb_erase current_chrooted", addr, " ")
         split("rq_curr rq_idle task_fs task_nsproxy task_real_cred task_cred fs_root mnt_namespace_root", small, " ")
+        split("_stext init_cred tcp_wmem_data tcp_wmem_orig __per_cpu_offset runqueues rq_curr rq_idle task_fs task_nsproxy task_real_cred task_cred page_offset task_size thread_size init_task init_fs init_nsproxy grsec_block grsec_lock", req3, " ")
+        split("_stext init_cred tcp_wmem_data tcp_wmem_orig __per_cpu_offset runqueues init_task init_fs init_nsproxy grsec_block grsec_lock", addr3, " ")
+        split("rq_curr rq_idle task_fs task_nsproxy task_real_cred task_cred", small3, " ")
         bad = 0; nflags = 0
     }
     {
@@ -205,7 +208,10 @@ validate_target_env_file() {
     }
     END {
         if (bad) exit 1
-        for (i in req) { k = req[i]; if (val[k] == "" || !hx(val[k])) exit 1 }
+        gv = val["ghostlock_version"]
+        is_v3 = (gv == "3")
+        if (is_v3) { for (i in req3) { k = req3[i]; if (val[k] == "" || !hx(val[k])) exit 1 } }
+        else { for (i in req) { k = req[i]; if (val[k] == "" || !hx(val[k])) exit 1 } }
         if (val["kernel"] != kr) exit 1
         if (val["supported"] != "1") exit 1
         if (val["format"] != "1") exit 1
@@ -237,6 +243,13 @@ validate_target_env_file() {
             if (gv != "" && gv != "1") { print "legacy 15.0.4 exige ghostlock_version=1"; exit 1 }
             if (sm == "v2") { print "stamp_mode=v2 proibido no legacy 15.0.4"; exit 1 }
             for (i=1; i<=5; i++) if (val[req2[i]] != "") { print "campo v2 proibido no legacy 15.0.4: " req2[i]; exit 1 }
+        } else if (is_v3) {
+            if (val["ghost_buf"] != "" || val["panic_on_oops"] != "" || val["stamp_mode"] != "" || val["dance_mode"] != "" || val["stamp_iov"] != "" || val["stamp_shift"] != "") exit 1
+            if (val["plist_iov"] !~ /^[0-9]+$/ || val["plist_addr_off"] !~ /^[0-9]+$/ || val["plist_namelen"] !~ /^[0-9]+$/) exit 1
+            pi = val["plist_iov"] + 0; pa = val["plist_addr_off"] + 0; pn = val["plist_namelen"] + 0
+            if (pi < 0 || pi > 8 || pa < 8 || pa > 16 || pn < ((16 - pa) + 4) || pa + pn > 40 || (12 - pa) < 0) exit 1
+            if ((hexval(val["tcp_wmem_orig"]) % 4) != 0) exit 1
+            if (val["lock_optional"] != "0" && val["lock_optional"] != "1") exit 1
         } else {
             if (gv != "2") { print "alvo nao-legacy exige ghostlock_version=2"; exit 1 }
             split("ghost_buf init_task init_fs init_nsproxy panic_on_oops", req2, " ")
@@ -255,8 +268,13 @@ validate_target_env_file() {
         if (!(ts > 0 && ts <= po)) exit 1
         if (!(th >= 4096 && th <= 65536)) exit 1
         t = th; while (t > 1) { if (t % 2 != 0) exit 1; t = int(t / 2) }
-        for (i in addr) { v = hexval(val[addr[i]]); if (!(v >= po && v < 4293918720)) exit 1 }
-        for (i in small) { v = hexval(val[small[i]]); if (!(v > 0 && v < 8192)) exit 1 }
+        if (is_v3) {
+            for (i in addr3) { v = hexval(val[addr3[i]]); if (!(v >= po && v < 4293918720)) exit 1 }
+            for (i in small3) { v = hexval(val[small3[i]]); if (!(v > 0 && v < 8192)) exit 1 }
+        } else {
+            for (i in addr) { v = hexval(val[addr[i]]); if (!(v >= po && v < 4293918720)) exit 1 }
+            for (i in small) { v = hexval(val[small[i]]); if (!(v > 0 && v < 8192)) exit 1 }
+        }
         block = hexval(val["grsec_block"]); lock = hexval(val["grsec_lock"])
         if (!(block >= po && block < 4293918720)) exit 1
         if (!(lock >= po && lock < 4293918720)) exit 1
@@ -474,7 +492,7 @@ build_stage() {
             [ -s "$STAGE/appx/$b" ] || { say "binario runtime vazio: $b"; rm -rf "$STAGE"; return 1; }
         done
         validate_target_env_file "$STAGE/appx/target.env" || { say "target.env experimental invalido/divergente"; rm -rf "$STAGE"; return 1; }
-        grep -qx 'ghostlock_version=2' "$STAGE/appx/target.env" || { say "target.env experimental sem ghostlock_version=2"; rm -rf "$STAGE"; return 1; }
+        grep -Eq '^ghostlock_version=(2|3)$' "$STAGE/appx/target.env" || { say "target.env experimental sem ghostlock_version=2/3"; rm -rf "$STAGE"; return 1; }
         tid_env=$(sed -n 's/^id=//p' "$STAGE/appx/target.env" 2>/dev/null | head -n 1 | tr -d ' \r\n')
         [ "$(json_id "$STAGE/appx/target.json")" = "$tid_env" ] || { say "target.json experimental nao casa com target.env ($tid_env)"; rm -rf "$STAGE"; return 1; }
         grep -qi 'TODO' "$STAGE/appx/target.json" && { say "target.json contem TODO"; rm -rf "$STAGE"; return 1; }

@@ -233,7 +233,7 @@ test('gzip, zImage, xz (hook PC) e raw com marcadores', async () => {
 
 test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4 x v2 3940X2 16.0.4 x v2 3930BR 16.0.4 e default/latest', () => {
   assert.equal(KERNELS.default_target, 'h536x-15.3.4.2402');
-  assert.equal(KERNELS.targets.length, 6);
+  assert.equal(KERNELS.targets.length, 7);
   const leg = KERNELS.targets.find((t) => t.id === 'h536x-15.0.4.5537');
   const v2 = KERNELS.targets.find((t) => t.id === 'h536x-15.3.4.2402');
   const t3940 = KERNELS.targets.find((t) => t.id === '3940x2-16.0.4.853');
@@ -397,7 +397,7 @@ test('kernels.json: split explicito GhostLock v1 legacy 15.0.4 x v2 H536X 15.3.4
   // Studio resources espelham a mesma tabela (6 alvos + default)
   const res = JSON.parse(fs.readFileSync(path.join(STUDIO_DIR, 'www/resources/kernels.json'), 'utf8'));
   assert.equal(res.default_target, 'h536x-15.3.4.2402');
-  assert.deepEqual(res.targets.map((t) => [t.id, t.ghostlock_version]), [['h536x-15.0.4.5537', 1], ['h536x-15.3.4.2402', 2], ['3940x2-16.0.4.853', 2], ['3930br-16.0.4.853', 2], ['4850x-16.0.4.853', 2], ['3941x-16.0.4.853', 2]]);
+  assert.deepEqual(res.targets.map((t) => [t.id, t.ghostlock_version]), [['h536x-15.0.4.5537', 1], ['h536x-15.3.4.2402', 2], ['3940x2-16.0.4.853', 2], ['3930br-16.0.4.853', 2], ['4850x-16.0.4.853', 2], ['3941x-16.0.4.853', 2], ['4200x-16.0.4.853', 3]]);
 });
 
 test('kernels.json: matching de alvos, mismatch de kernel/build e validacao de simbolos', () => {

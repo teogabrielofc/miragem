@@ -12,13 +12,28 @@ LOG=$APPX/after.log
 DONE=$APPX/install.done
 BIN=/bin/busybox
 SR_OK=0
+MIRROR=""
+for _b in /tmp/plugin/*/tmp:/miragem_bridge.txt /tmp/plugin/*/tmp/miragem_bridge.txt; do
+    [ -f "$_b" ] || continue
+    MIRROR="${_b%/miragem_bridge.txt}/after.log"
+    break
+done
 
 : > "$LOG" 2>/dev/null || true
 chmod 644 "$LOG" 2>/dev/null || true
 rm -f "$DONE" 2>/dev/null || true
+if [ -n "$MIRROR" ]; then : > "$MIRROR" 2>/dev/null || true; chmod 644 "$MIRROR" 2>/dev/null || true; fi
+
+mirror_sync() {
+    if [ -n "$MIRROR" ] && [ -f "$LOG" ]; then
+        cat "$LOG" > "$MIRROR" 2>/dev/null || true
+    fi
+}
 
 log() {
-    printf '[%s] %s\n' "$(date '+%H:%M:%S' 2>/dev/null || echo '?')" "$*" >> "$LOG" 2>/dev/null || true
+    _line="[$(date '+%H:%M:%S' 2>/dev/null || echo '?')] $*"
+    printf '%s\n' "$_line" >> "$LOG" 2>/dev/null || true
+    if [ -n "$MIRROR" ]; then printf '%s\n' "$_line" >> "$MIRROR" 2>/dev/null || true; fi
 }
 
 finish() {
@@ -26,6 +41,7 @@ finish() {
     if [ "$SR_OK" = "1" ] && [ "$rc" = "0" ]; then
         log "END rc=0"
         printf 'DONE\n' >> "$LOG" 2>/dev/null || true
+        if [ -n "$MIRROR" ]; then printf 'DONE\n' >> "$MIRROR" 2>/dev/null || true; fi
         chmod 644 "$LOG" 2>/dev/null || true
         : > "$DONE" 2>/dev/null || true
         chmod 644 "$DONE" 2>/dev/null || true
@@ -33,6 +49,7 @@ finish() {
         [ "$rc" = "0" ] && rc=1
         log "END rc=$rc superroot_fail=1"
         printf 'FAIL\n' >> "$LOG" 2>/dev/null || true
+        if [ -n "$MIRROR" ]; then printf 'FAIL\n' >> "$MIRROR" 2>/dev/null || true; fi
         chmod 644 "$LOG" 2>/dev/null || true
         rm -f "$DONE" 2>/dev/null || true
     fi
@@ -117,6 +134,9 @@ if [ -x "$APPX/srpatch" ]; then
         [ "$lockv" = "0" ] && break
         log "SRPATCH step grsec_lock try=$((i+1))"
         "$APPX/srpatch" step grsec_lock --no-prim --allow-lock >> "$LOG" 2>&1
+        _src=$?
+        log "SRPATCH step grsec_lock try=$((i+1)) rc=$_src logtail=$(tail -n 2 "$LOG" 2>/dev/null | tr '\n' ' ')"
+        mirror_sync
         i=$((i + 1))
     done
 else

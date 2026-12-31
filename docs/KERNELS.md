@@ -551,6 +551,39 @@ causaram reboot); outros alvos mantêm o polling original. **Regra:**
 depende do musl estático); o build `tools/build_parsejson_app.py` preserva o
 `srpatch` musl pré-compilado se `MUSL_CC`/`zig` não estiverem presentes.
 
+### 4200X / 16.0.4.853 (`04H.04E00853A`) — Linux 3.0.82-grsec, GhostLock v3 (experimental, NÃO validado em TV)
+
+O issue #11 trouxe o kernel **3.0.82-grsec** (ARMv7, `_stext=0xc0008000`,
+raw 5.356.676 B SHA-256 `651832e2ed19874fff0860a7717c2cc7d8f8959981fff70519216a546616015d`).
+O alvo `4200x-16.0.4.853` em `kernels.json`/`data/targets/` é **experimental e
+não validado em hardware** (`verified: []`, `superroot.verified: []`,
+`lock_optional: false`), derivado estaticamente pelo `fallback_kernel.py` e
+pelo Studio (`kernel_engine.js`):
+
+- `ghostlock_version: 3` (rtmutex com **plist** no Linux 3.0; caminho separado
+  de v1/v2, sem `stamp_mode`/`dance_mode`/`ghost_buf`/`panic_on_oops`);
+- layout de stack derivado da disassembly: `plist_iov=7`, `plist_addr_off=8`,
+  `plist_namelen=32` (sendmmsg/verify_iovec não tocam `waiter->task`/`lock`);
+- offsets v3: `init_cred=0xc0509038`, `tcp_wmem_data=0xc0522328`,
+  `tcp_wmem_orig=0xc04f3f30`, `__per_cpu_offset=0xc04f2b18`,
+  `runqueues=0xc002cc20`, `rq_curr=0x464`, `rq_idle=0x468`, `task_fs=0x298`,
+  `task_cred=0x29c`, `task_nsproxy=0x2a4`, `task_real_cred=0x31c`,
+  `init_task=0xc04f4fb8`, `init_fs=0xc050b1c0`, `init_nsproxy=0xc0508e98`,
+  `page_offset=0xc0000000`, `task_size=0xbf000000`, `thread_size=0x2000`;
+- superroot grsec 2.2.2 (ctl_table com handler `proc_dointvec`/minmax):
+  `grsec_block=0xc05b64e8`, `grsec_lock=0xc05b6568` (`flag.grsec_lock=0x80`,
+  `apply` com 11 flags, sem `chroot_deny_bad_rename`). O `srpatch` v3 usa
+  `clone(CLONE_FS)+unshare(CLONE_FS)` para recalcular `task+0x3cd`
+  (`gr_chrooted`) e zera flags via `tcp_wmem.data` + `write("0")` restaurado
+  em seguida; `sroot_tool` limpa o resto por sysctl.
+
+Validação estática: `fallback_kernel.py`/`kernel_engine.js` empatam exatamente
+com o alvo 4200X (18 offsets + plist + superroot/flags). O primitivo plist/zero
+write foi validado só em QEMU vanilla 3.0.82 (não no grsec/4200X); persistência,
+root e superroot **não foram testados em TV**. O alvo é aceito apenas com
+modelo `4200X` + kernel/build/OS exatos e `target.env` v3 completo (campos
+plist/tcp_wmem_orig obrigatórios; qualquer TODO/offset inválido bloqueia).
+
 ## 3. Regra de seleção (para instalador e exploit)
 
 1. Leia a build reportada pelo aparelho (ex.: `/etc/BUILD_PLID`,

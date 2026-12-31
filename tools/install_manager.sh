@@ -113,12 +113,17 @@ if not t:
     sys.exit(0)
 sr = t.get("superroot") or {}
 glv = t.get("ghostlock_version")
-if glv not in (1, 2):
+if glv not in (1, 2, 3):
     legacy = (t.get("id") == "h536x-15.0.4.5537" and t.get("kernel") == "4.9.118" and "04E05537A" in str(t.get("build") or ""))
     glv = 1 if legacy else 2
 print("format=1")
 print("id=%s" % t.get("id", ""))
 print("ghostlock_version=%d" % glv)
+if glv == 3:
+    for pk in ("plist_iov", "plist_addr_off", "plist_namelen"):
+        if pk not in t:
+            raise SystemExit("GhostLock v3 sem %s" % pk)
+        print("%s=%d" % (pk, int(t[pk])))
 if glv == 2:
     sm = str(t.get("stamp_mode") or "v2").strip().lower()
     if sm not in ("classic", "v2"):
@@ -156,6 +161,8 @@ if sr:
     keys = ["_stext","init_cred","tcp_wmem_data","__per_cpu_offset","runqueues","rq_curr","rq_idle","task_fs","task_nsproxy","task_real_cred","task_cred","fs_root","mnt_namespace_root","rb_erase","current_chrooted","page_offset","task_size","thread_size"]
     if glv == 2:
         keys += ["ghost_buf","init_task","init_fs","init_nsproxy","panic_on_oops"]
+    elif glv == 3:
+        keys = ["_stext","init_cred","tcp_wmem_data","tcp_wmem_orig","__per_cpu_offset","runqueues","rq_curr","rq_idle","task_fs","task_nsproxy","task_real_cred","task_cred","init_task","init_fs","init_nsproxy","page_offset","task_size","thread_size"]
     for k in keys:
         if k in (t.get("offsets") or {}): print("%s=%s" % (k, t["offsets"][k]))
     print("apply=%s" % ",".join(sr.get("apply") or []))

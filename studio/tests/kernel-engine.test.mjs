@@ -17,6 +17,7 @@ import { STUDIO_DIR, KERNELS } from './helpers.mjs';
 
 const LZMA_B64 = 'XQAAgAD//////////wAmGknHiVWzH0c10h8uLYXPfO7Bz5fk3JTSRQ5wiEcez6FToQnwNUmjM1X1AkO+Hab04y99JVPPtcteL4xd/CrwON9iuZd61GopqEN0FzWp7Otul5QCKXsTX12bOT2M6ftxKgwdsxMRqN2jsXvdGImNFhK+28efnAV1zXq84UX/e20HIX+7KfCr7ca0jtkTW/NYSK/EuKe7QWg2vGaJkbJ/R1iAeShdutnOo/JU9r17FMs4lKIPrL6aBfoAQZ3mNfKekE8ESOXeV78tKYKH5jEsYYbT+3N0BV6a02RiCY2mFD/XIH5FyudmFGEV0MLSY8Xfc+n51ZSwjUTwVsMQN8wH3GROmeTkdOWcGjL9LkKM5Tp9HwfU1Ne22EHFZ0ONtwzSvLedL0eX2cnS5uWfQkNq+j69lxRwYqQ1maXf/pwkIA==';
 const XZ_B64 = '/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4ARbATtdACYaSceJVbMfRzXSHy4thc987sHPl+TclNJFDnCIRx7PoVOhCfA1SaMzVfUCQ74dpvTjL30lU8+1y14vjF38KvA432K5l3rUaimoQ3QXNans626XlAIpexNfXZs5PYzp+3EqDB2zExGo3aOxe90YiY0WEr7bx5+cBXXNerzhRf97bQchf7sp8KvtxrSO2RNb81hIr8S4p7tBaDa8ZomRsn9HWIB5KF262c6j8lT2vXsUyziUog+svpoF+gBBneY18p6QTwRI5d5Xvy0pgofmMSxhhtP7c3QFXprTZGIJjaYUP9cgfkXK52YUYRXQwtJjxd9z6fnVlLCNRPBWwxA3zAfcZE6Z5OR05ZwaMv0uQozlOn0fB9TU17bYQcVnQ423DNK8t50vR5fZydLm5Z9CQ2r6Pr2XFHBioaKEAAAA378SA2TrY28AAdcC3AgAALP8P9SxxGf7AgAAAAAEWVo=';
+const LZMA30_B64 = 'XQAAgAD//////////wAmGknHiVWzH0c10h8uLYXPMlW4PFBpDK2mBwXQ9rih0Srd1Hqj4pg9Jbo8iiQ2wrBTbcAYiYHkIzWXpSOaEx8Yi8gvy5Czza2RjQ46ppYzOy1A+K0Zaz96n07Cd+s9LpLa0EFGTJADAUrGUeDMSDTxlH9vIF//dxBAAA==';
 function b64(s) { return new Uint8Array(Buffer.from(s, 'base64')); }
 function fakeRawKernel(tag = '') {
   return utf8Encode(`Linux version 4.9.118 (builder@host) (gcc version 14.2.0) #2 SMP PREEMPT Wed Aug 5 21:07:03 UTC 2026 ${tag}\n` + '\0' + 'Z'.repeat(600));
@@ -100,6 +101,31 @@ function makeKallsymsBlob(relativeBase) {
   for (let i = 0; i < 256; i++) dv.setUint16(o + 2 * i, 2 * i, true);
   return buf;
 }
+function makeKallsymsBlobAbsolute(baseAddr = 0xc0008000) {
+  const names = ['T_stext', ...Array.from({ length: 256 }, (_, i) => `T_sym${String(i).padStart(3, '0')}`)];
+  const stream = [];
+  const nameOffsets = [];
+  for (const nm of names) {
+    nameOffsets.push(stream.length);
+    stream.push(nm.length);
+    for (const ch of nm) stream.push(ch.charCodeAt(0) - 33);
+  }
+  const num = names.length;
+  const total = num * 4 + 12 + 4 + 12 + stream.length + 8 + 512 + 512 + 1024;
+  const buf = new Uint8Array(total);
+  const dv = new DataView(buf.buffer);
+  let o = 0;
+  for (let i = 0; i < num; i++) dv.setUint32(o + 4 * i, (baseAddr + 4 * i) >>> 0, true);
+  o += num * 4 + 12;
+  dv.setUint32(o, num, true); o += 4 + 12;
+  for (const b of stream) buf[o++] = b;
+  dv.setUint32(o, 0, true); dv.setUint32(o + 4, nameOffsets[256], true); o += 8;
+  for (let i = 0; i < 256; i++) { buf[o + 2 * i] = 33 + (i % 94); buf[o + 2 * i + 1] = 0; }
+  o += 512;
+  for (let i = 0; i < 256; i++) dv.setUint16(o + 2 * i, 2 * i, true);
+  return buf;
+}
+
 test('kallsyms base alta: range predicates e extracao 0xc0208000', () => {
   assert.equal(kallsymsRelBaseOk(0x80008000), true);
   assert.equal(kallsymsRelBaseOk(0xc0208000), true);
@@ -413,4 +439,78 @@ test('paridade Semp S42R: update.roku real AES/TAR -> AImage -> main/rescue igua
   assert.equal(target._draft, true); assert.equal(target.offsets._stext, '0x80100000');
   assert.equal(target.superroot.flags.romount_protect, '0x94');
   assert.deepEqual(target.build_info_image, { id: 'DDG.14E38300A', date: '20260805', time: '21:14' });
+});
+
+test('kallsyms 3.x absoluto (sem relative_base) e uImage self-extracting LZMA', async () => {
+  const abs = makeKallsymsBlobAbsolute(0xc0008000);
+  const got = extractKallsyms(abs);
+  assert.equal(got.layout, 'absolute');
+  assert.equal(got.meta.format, 'linux-3.0-absolute');
+  assert.equal(got.relative_base, null);
+  assert.equal(got.base, 0xc0008000);
+  assert.equal(got.symbols._stext, 0xc0008000);
+  assert.equal(got.symbols._sym255, 0xc0008000 + 4 * 256);
+  // relativo 4.9 continua igual
+  const rel = extractKallsyms(makeKallsymsBlob(0xc0208000));
+  assert.equal(rel.layout, 'relative');
+  assert.equal(rel.symbols._stext, 0xc0308000);
+  // uImage header comp=none com stub ARM + LZMA (issue #11)
+  const lz = b64(LZMA30_B64);
+  const stub = concatBytes([new Uint8Array(Array.from({ length: 256 }, () => [0x01, 0x90, 0x8f, 0xe2]).flat()), new Uint8Array(1024)]);
+  const payload = concatBytes([stub, lz, utf8Encode('TRAILER')]);
+  const ui = makeUimage(payload, { comp: 0, name: 'Linux 3.0.82-grsec' });
+  const p = await parseUimage(ui);
+  assert.equal(p.compression, 'none');
+  assert.equal(p.self_extracting, true);
+  assert.equal(p.self_extracting_format, 'lzma');
+  assert.equal(parseInt(p.self_extracting_offset, 16), stub.length);
+  assert.ok(new TextDecoder().decode(p.raw_kernel.subarray(0, 40)).startsWith('Linux version 3.0.82-grsec'));
+  // container cru com stub + LZMA
+  const rep = await analyzeBlobRecursive(concatBytes([stub, lz]), { origin: 'stub.bin' });
+  assert.equal(rep.format, 'self-extracting(lzma)');
+  assert.equal(rep.kernels.length, 1);
+  assert.equal(rep.kernels[0].kernel_info.version, '3.0.82-grsec');
+});
+
+const ISSUE11_KERNEL = process.env.MIRAGEM_ISSUE11_KERNEL ||
+  '/home/teogabriel/roku-2/.issue11-kernel/3.0.82grsec-kernel.bin';
+test('paridade issue #11: kernel Roku 4200X 3.0.82-grsec deriva offsets/plist/superroot e empata com 4200x', { timeout: 60000 }, async (t) => {
+  if (!fs.existsSync(ISSUE11_KERNEL)) { t.skip('kernel issue #11 ausente'); return; }
+  const raw = new Uint8Array(fs.readFileSync(ISSUE11_KERNEL));
+  assert.equal(sha256(raw), '651832e2ed19874fff0860a7717c2cc7d8f8959981fff70519216a546616015d');
+  const cand = await analyzeKernelBlob(raw, { origin: 'issue11', role: 'main', container: 'raw' });
+  assert.equal(cand.kallsyms.format, 'linux-3.0-absolute');
+  assert.equal(cand.kallsyms.relative_base, null);
+  assert.equal(cand.base, '0xc0008000');
+  assert.equal(cand.symbols_count, 32168);
+  assert.deepEqual(cand.analysis.todos, []);
+  assert.deepEqual(cand.analysis.offsets, {
+    _stext: 0xc0008000, rb_erase: 0xc01b1018, tcp_wmem_data: 0xc0522328, tcp_wmem_orig: 0xc04f3f30,
+    init_cred: 0xc0509038, __per_cpu_offset: 0xc04f2b18, runqueues: 0xc002cc20,
+    rq_curr: 0x464, rq_idle: 0x468, task_real_cred: 0x31c, task_cred: 0x29c,
+    task_fs: 0x298, task_nsproxy: 0x2a4, init_task: 0xc04f4fb8, init_fs: 0xc050b1c0,
+    init_nsproxy: 0xc0508e98, thread_size: 0x2000, page_offset: 0xc0000000, task_size: 0xbf000000,
+    plist_iov: 7, plist_addr_off: 8, plist_namelen: 32,
+  });
+  const sr = cand.analysis.superroot;
+  assert.equal(sr.method, 'ghostlock-v3-plist-tcp-wmem-zero');
+  assert.equal(sr.grsec_block, 0xc05b64e8);
+  assert.equal(sr.grsec_lock, 0xc05b6568);
+  assert.equal(sr.flags.grsec_lock, 0x80);
+  assert.equal(sr.flags.romount_protect, 0xb0);
+  assert.equal(sr.flags.chroot_deny_bad_rename, undefined);
+  assert.equal(sr.apply.length, 11);
+  assert.deepEqual(sr.left_enabled, ['chroot_deny_fchdir', 'chroot_deny_pivot', 'tpe', 'tpe_restrict_all', 'grsec_lock']);
+  const cmp = compareWithKnown(cand, KERNELS).find((x) => x.known_target === '4200x-16.0.4.853');
+  assert.equal(cmp.exact_match, true, cmp);
+  const target = makeTargetEntry(cand, { target_id: '4200x-16.0.4.853', model: 'Roku 3 4200X (Austin) [DERIVADO/NAO VALIDADO]', model_ids: '4200X', os_version: '16.0.4.853', build: '04H.04E00853A', build_suffix: '04E00853A' }, 0);
+  assert.equal(target.ghostlock_version, 3);
+  assert.equal(target.plist_iov, 7); assert.equal(target.plist_addr_off, 8); assert.equal(target.plist_namelen, 32);
+  assert.deepEqual(Object.keys(target.offsets), ['_stext', 'init_cred', 'tcp_wmem_data', 'tcp_wmem_orig', '__per_cpu_offset', 'runqueues', 'rq_curr', 'rq_idle', 'task_fs', 'task_nsproxy', 'task_real_cred', 'task_cred', 'init_task', 'init_fs', 'init_nsproxy', 'page_offset', 'task_size', 'thread_size']);
+  assert.equal(target._todos, undefined);
+  assert.equal(target.superroot.grsec_block, '0xc05b64e8');
+  assert.equal(target.superroot.grsec_lock, '0xc05b6568');
+  const out = writePortOutputs({ candidates: [cand], inputsReport: [], opts: { target_id: '4200x-16.0.4.853', model: 'Roku 3 4200X (Austin) [DERIVADO/NAO VALIDADO]', model_ids: '4200X', os_version: '16.0.4.853', build: '04H.04E00853A', build_suffix: '04E00853A' }, knownKernels: KERNELS });
+  assert.equal(out.generated.targets[0].ghostlock_version, 3);
+  assert.equal(out.report.known_kernels_compare.find((x) => x.known_target === '4200x-16.0.4.853').exact_match, true);
 });

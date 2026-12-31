@@ -100,6 +100,9 @@ target_env_ok() {
         split("_stext init_cred tcp_wmem_data __per_cpu_offset runqueues rq_curr rq_idle task_fs task_nsproxy task_real_cred task_cred fs_root mnt_namespace_root rb_erase current_chrooted page_offset task_size thread_size grsec_block grsec_lock", req, " ")
         split("_stext init_cred tcp_wmem_data __per_cpu_offset runqueues rb_erase current_chrooted", addr, " ")
         split("rq_curr rq_idle task_fs task_nsproxy task_real_cred task_cred fs_root mnt_namespace_root", small, " ")
+        split("_stext init_cred tcp_wmem_data tcp_wmem_orig __per_cpu_offset runqueues rq_curr rq_idle task_fs task_nsproxy task_real_cred task_cred page_offset task_size thread_size init_task init_fs init_nsproxy grsec_block grsec_lock", req3, " ")
+        split("_stext init_cred tcp_wmem_data tcp_wmem_orig __per_cpu_offset runqueues init_task init_fs init_nsproxy grsec_block grsec_lock", addr3, " ")
+        split("rq_curr rq_idle task_fs task_nsproxy task_real_cred task_cred", small3, " ")
         bad = 0; nflags = 0
     }
     {
@@ -112,7 +115,10 @@ target_env_ok() {
     }
     END {
         if (bad) exit 1
-        for (i in req) { k = req[i]; if (val[k] == "" || !hx(val[k])) { print "campo ausente/invalido: " k; exit 1 } }
+        gv = val["ghostlock_version"]
+        is_v3 = (gv == "3")
+        if (is_v3) { for (i in req3) { k = req3[i]; if (val[k] == "" || !hx(val[k])) { print "campo ausente/invalido v3: " k; exit 1 } } }
+        else { for (i in req) { k = req[i]; if (val[k] == "" || !hx(val[k])) { print "campo ausente/invalido: " k; exit 1 } } }
         if (val["kernel"] != kr) { print "kernel divergente"; exit 1 }
         if (val["supported"] != "1") { print "supported!=1"; exit 1 }
         if (tolower(val["arch"]) !~ /arm/) { print "arch invalido"; exit 1 }
@@ -136,6 +142,13 @@ target_env_ok() {
             if (gv != "" && gv != "1") { print "legacy 15.0.4 exige ghostlock_version=1"; exit 1 }
             if (sm == "v2") { print "stamp_mode=v2 proibido no legacy 15.0.4"; exit 1 }
             for (i=1; i<=5; i++) if (val[req2[i]] != "") { print "campo v2 proibido no legacy 15.0.4: " req2[i]; exit 1 }
+        } else if (is_v3) {
+            if (val["ghost_buf"] != "" || val["panic_on_oops"] != "" || val["stamp_mode"] != "" || val["dance_mode"] != "" || val["stamp_iov"] != "" || val["stamp_shift"] != "") { print "campo v2/stamp proibido no GhostLock v3"; exit 1 }
+            if (val["plist_iov"] !~ /^[0-9]+$/ || val["plist_addr_off"] !~ /^[0-9]+$/ || val["plist_namelen"] !~ /^[0-9]+$/) { print "plist v3 ausente/invalido"; exit 1 }
+            pi = val["plist_iov"] + 0; pa = val["plist_addr_off"] + 0; pn = val["plist_namelen"] + 0
+            if (pi < 0 || pi > 8 || pa < 8 || pa > 16 || pn < ((16 - pa) + 4) || pa + pn > 40 || (12 - pa) < 0) { print "layout plist v3 invalido"; exit 1 }
+            if ((hexval(val["tcp_wmem_orig"]) % 4) != 0) { print "tcp_wmem_orig desalinhado"; exit 1 }
+            if (val["lock_optional"] != "0" && val["lock_optional"] != "1") { print "lock_optional invalido"; exit 1 }
         } else {
             if (gv != "2") { print "alvo nao-legacy exige ghostlock_version=2"; exit 1 }
             split("ghost_buf init_task init_fs init_nsproxy panic_on_oops", req2, " ")
@@ -154,8 +167,13 @@ target_env_ok() {
         if (!(ts > 0 && ts <= po)) { print "task_size invalido"; exit 1 }
         if (!(th >= 4096 && th <= 65536)) { print "thread_size invalido"; exit 1 }
         t = th; while (t > 1) { if (t % 2 != 0) { print "thread_size nao potencia de 2"; exit 1 } t = int(t / 2) }
-        for (i in addr) { v = hexval(val[addr[i]]); if (!(v >= po && v < 4293918720)) { print "endereco fora da faixa: " addr[i]; exit 1 } }
-        for (i in small) { v = hexval(val[small[i]]); if (!(v > 0 && v < 8192)) { print "offset fora da faixa: " small[i]; exit 1 } }
+        if (is_v3) {
+            for (i in addr3) { v = hexval(val[addr3[i]]); if (!(v >= po && v < 4293918720)) { print "endereco v3 fora da faixa: " addr3[i]; exit 1 } }
+            for (i in small3) { v = hexval(val[small3[i]]); if (!(v > 0 && v < 8192)) { print "offset v3 fora da faixa: " small3[i]; exit 1 } }
+        } else {
+            for (i in addr) { v = hexval(val[addr[i]]); if (!(v >= po && v < 4293918720)) { print "endereco fora da faixa: " addr[i]; exit 1 } }
+            for (i in small) { v = hexval(val[small[i]]); if (!(v > 0 && v < 8192)) { print "offset fora da faixa: " small[i]; exit 1 } }
+        }
         block = hexval(val["grsec_block"]); lock = hexval(val["grsec_lock"])
         if (!(block >= po && block < 4293918720)) { print "grsec_block fora da faixa"; exit 1 }
         if (!(lock >= po && lock < 4293918720)) { print "grsec_lock fora da faixa"; exit 1 }
@@ -185,7 +203,7 @@ target_ok() {
             ;;
         experimental)
             target_env_ok "$BASE/appx/target.env" "$kr" "$bi" || { say "target.env experimental invalido/divergente"; return 1; }
-            grep -qx 'ghostlock_version=2' "$BASE/appx/target.env" || { say "target.env experimental sem ghostlock_version=2"; return 1; }
+            grep -Eq '^ghostlock_version=(2|3)$' "$BASE/appx/target.env" || { say "target.env experimental sem ghostlock_version=2/3"; return 1; }
             [ -f "$BASE/appx/target.json" ] || { say "target.json ausente"; return 1; }
             if grep -qi 'TODO' "$BASE/appx/target.json" 2>/dev/null; then say "target.json contem TODO"; return 1; fi
             return 0

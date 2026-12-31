@@ -243,6 +243,27 @@ os offsets `TODO`). O resultado é **estático**: um alvo novo continua com
 `verified: []`/`_draft` até teste na TV (`read`, `root`, `escape`,
 `superroot`) — não há validação de hardware automática.
 
+**Linux 3.x / GhostLock v3 (plist) e uImage self-extracting (issue #11):**
+o `fallback_kernel.py` e o `kernel_engine.js` agora aceitam kallsyms no layout
+**absoluto** do Linux 3.x/≤4.5 (`kallsyms_addresses[N]` em `u32`, sem
+`kallsyms_relative_base`) além do layout base-relative 4.9/5.x, e detectam
+uImage com header `compression=none` cujo payload é um **stub ARM
+self-extracting + LZMA** (o `raw_kernel` extraído é o vmlinux cru). Para o
+kernel **3.0.82-grsec** do Roku 4200X / OS 16.0.4.853 (`04H.04E00853A`,
+raw SHA-256 `651832e2...616015d`), a análise estática deriva os 18 offsets v3
+(`tcp_wmem_orig=0xc04f3f30`, `init_task=0xc04f4fb8`, `init_fs=0xc050b1c0`,
+`init_nsproxy=0xc0508e98`, `task_real_cred=0x31c`, `task_cred=0x29c`,
+`task_fs=0x298`, `task_nsproxy=0x2a4`, etc.), o layout de stack
+`plist_iov=7`/`plist_addr_off=8`/`plist_namelen=32` e o superroot grsec 2.2.2
+(`grsec_block=0xc05b64e8`, `grsec_lock=0xc05b6568`, `flag.grsec_lock=0x80`;
+handler `proc_dointvec`, sem `proc_dointvec_secure`). Use
+`--ghostlock-version 3` (ou deixe inferir pelo kernel `3.x`) no
+`--kernel`/`--update-roku`; o alvo sai `_draft`/`experimental` com
+`verified: []`. **Nada disso foi executado em TV 4200X**: primitivo plist e
+escrita zero via `tcp_wmem` só foram validados em QEMU vanilla 3.0.82; o
+`target.env` v3 exige `plist_*` e `tcp_wmem_orig` e recusa campos v2/stamp,
+falhando fechado se faltar/invalidar.
+
 **Base alta (kernels `0xc0...`, ex. OS 16 4.9.185-grsec):** o parser aceita
 `kallsyms_relative_base` em `0x80000000..0xefffffff` e literais de
 dados (`init_cred`, `__per_cpu_offset`, `runqueues`) em

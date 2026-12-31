@@ -129,6 +129,8 @@ validação passo a passo.
 > (teste malformado causou reboot); use `restore` (que repõe
 > `chroot_deny_sysctl` antes do lock) ou sysctl.
 
+> **Roku 4200X / 16.0.4.853 (Linux 3.0.82-grsec, issue #11) — experimental, NÃO validado em TV:** o bloco grsec 2.2.2 derivado é `grsec_block=0xc05b64e8` / `grsec_lock=0xc05b6568` (`flag.grsec_lock=0x80`) com 25 flags (`apply` 11, `left_enabled` 5), handler `proc_dointvec` (não `proc_dointvec_secure`). O `srpatch` v3 usa GhostLock plist para apontar `tcp_wmem.data` (`0xc0522328`) ao alvo, recalcula `task->gr_chrooted` (`clone(CLONE_FS)+unshare(CLONE_FS)`) e escreve `0` por `/proc/sys/net/ipv4/tcp_wmem`, restaurando `tcp_wmem_orig=0xc04f3f30` e os 3 ints originais; depois `sroot_tool` aplica o resto por sysctl. O primitivo/zero-write só foi validado em QEMU vanilla 3.0.82; **não** foi executado no 4200X/grsec real. `target.env` v3 exige `plist_iov/plist_addr_off/plist_namelen` e `tcp_wmem_orig` e recusa campos v2/stamp.
+
 Bloco de flags do grsec: base **`0x8091e518`** (tabela `ctl_table` em
 `0x80946264`, 27 entradas de `0x24`, handler `proc_dointvec_secure`).
 Cada flag é um `int` (4 bytes); escrever **0** desliga.

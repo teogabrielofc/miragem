@@ -124,6 +124,21 @@ def test_pc_selector(td):
     assert open(os.path.join(out7, "MODE"), encoding="utf-8").read().strip() == "experimental"
     assert json.load(open(os.path.join(out7, "appx", "target.json"), encoding="utf-8"))["id"] == "3941x-16.0.4.853"
     assert hashlib_md5(os.path.join(out7, "appx", "gx_bind_soft")) == v2_gx
+    # 4200X/16.0.4.853 (issue #11): kernel 3.0.82-grsec, GhostLock v3 plist experimental
+    out8 = run_pc_bundle(td, "4200", "3.0.82-grsec", "04H.04E00853A_@20261028_02:10",
+                         {"MIRAGEM_TARGET_ENV_OVERRIDE": wrong_v1})
+    env8 = env_lines(os.path.join(out8, "appx", "target.env"))
+    assert env8["id"] == "4200x-16.0.4.853" and env8["ghostlock_version"] == "3"
+    assert env8["plist_iov"] == "7" and env8["plist_addr_off"] == "8" and env8["plist_namelen"] == "32"
+    assert env8["tcp_wmem_orig"] == "0xc04f3f30", env8.get("tcp_wmem_orig")
+    assert env8["init_task"] == "0xc04f4fb8" and env8["init_fs"] == "0xc050b1c0"
+    assert env8["grsec_block"] == "0xc05b64e8" and env8["grsec_lock"] == "0xc05b6568"
+    assert env8["flag.grsec_lock"] == "0x80"
+    for forbidden in ("stamp_mode", "dance_mode", "stamp_shift", "stamp_iov", "ghost_buf", "panic_on_oops"):
+        assert forbidden not in env8, forbidden
+    assert open(os.path.join(out8, "MODE"), encoding="utf-8").read().strip() == "experimental"
+    assert json.load(open(os.path.join(out8, "appx", "target.json"), encoding="utf-8"))["id"] == "4200x-16.0.4.853"
+    assert hashlib_md5(os.path.join(out8, "appx", "gx_bind_soft")) == v2_gx
 
 
 def hashlib_md5(path):
