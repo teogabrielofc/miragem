@@ -9,7 +9,7 @@
 
 App portátil (PC **Electron** + celular **Android/Capacitor**) com o **mesmo codebase** para instalar, gerenciar e portar o Miragem em TVs Roku — e enviar o resultado pro GitHub com segurança.
 
-> Pesquisa na própria TV. O Studio **nunca** grava/flasha MTD/NVRAM/U-Boot, não faz update/reboot e não envia firmware/dumps/chaves. Só leitura + sideload pelo portal dev (quando o dono manda instalar).
+> Pesquisa na própria TV. O Studio **nunca** grava/flasha MTD/U-Boot nem faz update/reboot automático; a única escrita em NVRAM é o hook reversível da persistência opcional (quando o dono ativa; `disable`/`purge` removem/restauram). Não envia firmware/dumps/chaves. Só leitura + sideload pelo portal dev (quando o dono manda instalar).
 
 > **Antes de conectar — `Control by mobile apps = Enabled`:** na TV, ative **Settings → System → Advanced system settings → Control by mobile apps → Network access → Enabled** (em versões/aparelhos antigos: **External control → Network access → Enabled/Default**; alguns modelos: **Mobile app control**; em português: Configurações → Sistema → Configurações avançadas do sistema → Controle por aplicativos móveis → Acesso à rede → Ativado). Em `Limited`/`Default`/`Disabled`, `GET /query/apps` pode responder **HTTP 403** e `keypress`/`launch`/`query/icon` ECP podem falhar, mesmo com `/query/device-info` respondendo. É **separado do dev mode e do portal Digest (porta 80, senha `rokudev`)**: `POST /plugin_install` pode continuar funcionando, mas listar/confirmar apps e usar controle remoto/launch ECP dependem dessa opção; se o launch ECP seguir bloqueado, abra o app Miragem manualmente na TV. O Studio mostra card/aviso acionável (PT-BR/EN/ES) quando `/query/apps` retorna 403.
 

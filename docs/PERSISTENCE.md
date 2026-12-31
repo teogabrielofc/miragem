@@ -17,8 +17,11 @@
 > risco e confirmação explícita; se não houver payload coerente o estado é
 > **`needs_port`** e o botão não ativa.
 >
-> Por padrão root/superroot/manager/SSH continuam **de sessão** e se perdem no
-> reboot; com o hook ativo eles são restaurados automaticamente no boot. O
+> Nos fluxos clássicos (ParseJSON/Ginga), por padrão root/superroot/manager/SSH
+> continuam **de sessão** e se perdem no reboot; com o hook ativo eles são
+> restaurados automaticamente no boot. No fluxo automático 16.1 (Portal dev
+> DCL) a persistência NVRAM é habilitada por padrão (checkbox/`--no-persist`
+> desliga). O
 > firewall/hosts do Miragem Privacy continua de sessão, mas o **Privacy agora
 > é um ELF nativo integrado** (`tools/privacy/`, app 1.2.12): o boot lê
 > `/nvram/miragem/autostart.conf` (allowlist), valida e executa
@@ -89,16 +92,18 @@ mostram esse diagnóstico, o estado real (`hook`, `ENABLED`, `attempts`,
 > build reais, se houver `TODO` ou se as faixas/relações de grsec estiverem
 > inválidas.
 
-## 2. Bundle V2 portátil (31 arquivos)
+## 2. Bundle V2 portátil (31 arquivos clássico; 37 no portal161)
 
 O gate de mecanismo aceita `/nvram` em **yaffs** (legado) ou **ext4** (ex.: 3941X/CRH); o hook é um arquivo comum.
 
 O bundle fica em `/nvram/miragem/rootpersist/` e é montado **na TV** pelo app
 1.2.12 (`pkg:/bin` + `pkg:/data` ou `/nvram/incoming/dev.zip`) ou pelo PC
 (`tools/root_persist.sh`, que lê o app `miragem-roku.zip`); os dois caminhos
-geram o mesmo conjunto de **31 arquivos** em `appx/` (inclui
+geram o mesmo conjunto de **31 arquivos** em `appx/` no fluxo clássico (inclui
 `miragem-privacy`) + `boot.sh`,
-`restore_hook.sh`, `MANIFEST.md5`, `SOURCE.txt` e `MODE`:
+`restore_hook.sh`, `MANIFEST.md5`, `SOURCE.txt` e `MODE`; no modo `portal161`
+o bundle tem **37 arquivos** (inclui `root_orch3`, `root_orch3.args`,
+`rootpersist_after.sh` e `handoff.sh`):
 
 - `MODE=validated` (alvo H536X 15.0.4.5537 validado, GhostLock v1): usa
   exatamente o caminho **legacy H536X 1.2.0**
@@ -152,6 +157,12 @@ S20nvram_sharedobject (rcS, uid=501)
     e fica como watcher uid=501 recriando o hook a cada 15 s enquanto ENABLED
 ```
 
+- No modo `portal161` o worker (uid 501) executa `root_orch3` com os 15 args
+  derivados do `target.env` + `rootpersist_after.sh` como post-script, em vez de
+  `gx_bind_soft esc`; o post-script aplica superroot/probes, restaura flags em
+  falha e chama `handoff.sh`. O worker monitora `/tmp/appx/rootpersist.done`
+  (`STATUS uid=0 superroot=ok handoff=ok ... lock=1 probes=ok`) antes de zerar
+  `attempts` e manter o watcher do hook.
 - O `Application` apaga `/nvram/SharedObjectNumPages` ~9 s após o boot
   (`VirtualMemorySettings::Init`); por isso o hook é one-shot. **Não bloqueie o
   rcS**: atrasar o boot em ~20 s estoura o watchdog da TV (a TV reinicia no

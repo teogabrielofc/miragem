@@ -219,7 +219,7 @@ async function main() {
     }
     target = derivedRes.derived.target;
     useDerived = true;
-    log(`AVISO: root em alvo DERIVADO/NAO VALIDADO ${target.id} (${target.build}); confirmacao explicita recebida. Root RAM apenas, sem persistencia.`, 'warn');
+    log(`AVISO: root em alvo DERIVADO/NAO VALIDADO ${target.id} (${target.build}); confirmacao explicita recebida. Root/superroot em RAM; persistencia NVRAM reversivel se habilitada (padrao).`, 'warn');
   }
   if (!target) { console.error('alvo ausente'); process.exit(1); }
   const helperBytes = derivedRes ? derivedRes.helperBytes : new Uint8Array(fs.readFileSync(helperPath));

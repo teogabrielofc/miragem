@@ -3261,9 +3261,9 @@ sub activateRow(index as Integer)
         m.installer.stage = "portal"
         m.installer.target = findPatchedParseJsonTarget(getDeviceInfo())
         resetInstallerLog()
-        instLogLine("ParseJSON UAF corrigido no Roku OS 16.1.4; use o metodo experimental do Miragem Studio: Instalar -> Portal dev DCL (alvo validado 16.1.4).")
-        instLogLine("Requer dev mode + senha do portal + mesma LAN; o app nao tem a senha nem executa a injecao uid33/GhostLock 16.1.")
-        instLogLine("Sem flash/MTD/update; root do 16.1 e RAM-only. O app segue como manager/status depois que o Studio sobe o manager 8090.")
+        instLogLine("ParseJSON UAF corrigido no Roku OS 16.1+. Use o Miragem Studio -> Instalar -> Portal dev DCL (experimental).")
+        instLogLine("No alvo validado 3930br-16.1.4.1227 o Studio executa automaticamente root + superroot + manager/SSH + persistencia NVRAM (hook reversivel /nvram/SharedObjectNumPages).")
+        instLogLine("O app nao tem a senha do portal; requer dev mode + senha + mesma LAN. Sem flash/MTD/bootloader/update. Depois do root toque em Verificar root.")
         m.sel = 0
         renderInstallerView()
         updateFocusVisual()
@@ -5699,12 +5699,11 @@ sub startParseJsonInstall()
         m.installer.stage = "portal"
         m.installer.target = p161
         resetInstallerLog()
-        instLogLine("ParseJSON UAF corrigido no Roku OS 16.1.4 (tabela de interning passou a segurar o refcount do roString); o metodo ParseJSON/GhostLock do app nao se aplica.")
-        instLogLine("Alvo experimental 16.1: " + getStr(p161, "id") + " · build " + getStr(p161, "build") + " · kernel " + getStr(p161, "kernel"))
-        instLogLine("Use o Miragem Studio (PC/Android): Instalar -> Portal dev DCL (experimental, alvo 16.1.4). O Studio faz a injecao uid33 no portal + GhostLock 16.1 e verifica uid=0/kernel.")
-        instLogLine("A injecao DCL e caminho legado do portal dev (Telstra TV 2 antigo) e pode existir em versoes antigas; o helper/gate atuais so valem para o alvo 16.1.4.1227.")
-        instLogLine("Este app nao conhece a senha do portal dev e nao executa a injecao; requer dev mode + senha do portal + mesma LAN. Sem flash/MTD/update; root RAM-only.")
-        instLogLine("Depois do root pelo Studio, toque em Verificar root: se o manager 8090 subir, este app abre o manager; o handoff de manager/SSH e melhor esforco.")
+        instLogLine("ParseJSON UAF corrigido no Roku OS 16.1+; o caminho ParseJSON/GhostLock do app nao se aplica.")
+        instLogLine("Alvo experimental: " + getStr(p161, "id") + " · build " + getStr(p161, "build") + " · kernel " + getStr(p161, "kernel"))
+        instLogLine("Use o Miragem Studio -> Instalar -> Portal dev DCL (experimental; caminho legado do portal dev, helper/gate so validam o alvo 16.1.4.1227): no alvo validado o Studio executa automaticamente root + superroot + manager/SSH + persistencia NVRAM.")
+        instLogLine("O app nao tem a senha do portal; requer dev mode + senha + mesma LAN. Sem flash/MTD/bootloader/update; persistencia NVRAM reversivel (disable/purge).")
+        instLogLine("Depois do root pelo Studio, toque em Verificar root para abrir o manager 8090.")
         renderInstallerView()
         updateFocusVisual()
         return
@@ -5713,10 +5712,10 @@ sub startParseJsonInstall()
         m.installer.stage = "portal"
         m.installer.target = invalid
         resetInstallerLog()
-        instLogLine("Roku OS 16.1+ detectado: o ParseJSON UAF esta corrigido (tabela de interning com refcount de roString); o app nao executa o metodo ParseJSON/GhostLock antigo.")
-        instLogLine("Use o Miragem Studio (PC/Android): Instalar -> Portal dev DCL (experimental). O Studio faz roteamento automatico para o portal dev e oferece a sonda generica uid 33.")
-        instLogLine("Sem alvo validado o root automatizado fica bloqueado; hoje somente o alvo experimental 3930br-16.1.4.1227 (Express 3930BR/3930X) permite GhostLock. Este app nao tem a senha do portal.")
-        instLogLine("Depois do root pelo Studio, toque em Verificar root para abrir o manager 8090.")
+        instLogLine("Roku OS 16.1+ detectado: ParseJSON UAF corrigido; o app nao executa o metodo antigo.")
+        instLogLine("Use o Miragem Studio -> Instalar -> Portal dev DCL (experimental).")
+        instLogLine("No alvo validado 3930br-16.1.4.1227 o Studio executa automaticamente root + superroot + manager/SSH + persistencia NVRAM; para 16.1 sem alvo validado o Studio mostra sonda uid33 e derivacao com opt-in explicito.")
+        instLogLine("O app nao tem a senha do portal. Depois do root toque em Verificar root para abrir o manager 8090.")
         renderInstallerView()
         updateFocusVisual()
         return
@@ -5979,9 +5978,9 @@ sub renderInstallerView()
         setViewHeader("MIRAGEM · INSTALADOR", "Instalar root nesta TV", "TV sem root: escolha o metodo de instalacao")
         p161Menu = findPatchedParseJsonTarget(info)
         if p161Menu <> invalid then
-            m.rows.Push(mkRow("ParseJSON UAF corrigido no 16.1", "Alvo " + getStr(p161Menu, "id") + " · build " + getStr(p161Menu, "build") + " · use o Miragem Studio: Instalar -> Portal dev DCL (experimental, alvo 16.1.4)", "Ver", "inst_show_portal", invalid, "0xB8860BFF"))
+            m.rows.Push(mkRow("ParseJSON UAF corrigido no 16.1", "Alvo " + getStr(p161Menu, "id") + " · build " + getStr(p161Menu, "build") + " · use o Miragem Studio -> Instalar -> Portal dev DCL (cadeia automatica root+superroot+manager/SSH+persistencia NVRAM)", "Ver", "inst_show_portal", invalid, "0xB8860BFF"))
         else if isOs161Plus(info) then
-            m.rows.Push(mkRow("ParseJSON UAF corrigido no 16.1+", "Use o Miragem Studio: Instalar -> Portal dev DCL (sonda generica uid 33; root automatizado so com alvo validado)", "Ver", "inst_show_portal", invalid, "0xB8860BFF"))
+            m.rows.Push(mkRow("ParseJSON UAF corrigido no 16.1+", "Use o Miragem Studio -> Instalar -> Portal dev DCL (sonda uid33 + derivacao/opt-in; root automatico so no alvo validado)", "Ver", "inst_show_portal", invalid, "0xB8860BFF"))
         else if tgt <> invalid then
             pjAct = "Iniciar"
             pjSub = "descoberta dinamica em runtime -> RCE uid501 -> GhostLock -> superroot -> manager/SSH · tabela opcional " + getStr(tgt, "id")
@@ -6007,7 +6006,7 @@ sub renderInstallerView()
             instLogLine("Sem alvo em brightscript_targets.json para " + info.os + " build " + info.build + "; ParseJSON UAF usara descoberta dinamica em runtime.")
         end if
         instLogLine("Ginga: requer Ginga/DTV Play (ISDB-Tb) + PC com servidores; nao precisa de dev mode.")
-        m.top.findNode("footer").text = "Instalador · ParseJSON UAF (app dev) ou Ginga (fluxo existente) · root/superroot por sessao"
+        m.top.findNode("footer").text = "Instalador · ParseJSON UAF (app dev) ou Ginga (fluxo existente)"
     else if st = "ginga" then
         setViewHeader("MIRAGEM · INSTALADOR · GINGA", "Metodo Ginga (fluxo existente)", "Instalador Ginga/DTV Play + PC; este app detecta o root e abre o manager")
         m.rows.Push(mkRow("Ja iniciei o instalador Ginga — verificar root", "checa 8090/root agora e a cada ~2s", "Verificar", "inst_check_root", invalid, "0x2F7D5BFF"))
@@ -6024,16 +6023,16 @@ sub renderInstallerView()
     else if st = "portal" then
         p161 = findPatchedParseJsonTarget(info)
         if p161 = invalid then p161 = m.installer.target
-        setViewHeader("MIRAGEM · INSTALADOR · 16.1", "ParseJSON UAF corrigido no 16.1", "Metodo experimental: Miragem Studio (portal DCL uid33 + GhostLock 16.1)")
-        m.rows.Push(mkRow("Use o Miragem Studio (PC/Android)", "Instalar -> Portal dev DCL (experimental, alvo 16.1.4) · injeção DCL é caminho legado do portal dev · requer dev mode + senha do portal + mesma LAN", "", "", invalid, "0x2F7D5BFF"))
+        setViewHeader("MIRAGEM · INSTALADOR · 16.1", "ParseJSON UAF corrigido no 16.1", "Use o Miragem Studio: Portal dev DCL (experimental)")
+        m.rows.Push(mkRow("Use o Miragem Studio (PC/Android)", "Instalar -> Portal dev DCL (experimental) · dev mode + senha do portal + mesma LAN · o app nao tem a senha", "", "", invalid, "0x2F7D5BFF"))
         if p161 <> invalid then
-            m.rows.Push(mkRow("Alvo 16.1 experimental (oculto)", getStr(p161, "id") + " · " + getStr(p161, "build") + " · " + getStr(p161, "kernel") + " · sem flash/MTD/update; root RAM-only", "", "", invalid, "0xB8860BFF"))
+            m.rows.Push(mkRow("Alvo 16.1 validado (experimental)", getStr(p161, "id") + " · " + getStr(p161, "build") + " · " + getStr(p161, "kernel") + " · cadeia automatica: root+superroot+manager/SSH+persistencia NVRAM reversivel · sem flash/MTD/update", "", "", invalid, "0xB8860BFF"))
         else
-            m.rows.Push(mkRow("Alvo 16.1 experimental (oculto)", "Express 3930BR/3930X · OS 16.1.4 build AEH.14E01227A · kernel 4.9.185-grsec", "", "", invalid, "0xB8860BFF"))
+            m.rows.Push(mkRow("Alvo 16.1 sem validacao", "Express 3930BR/3930X · OS 16.1.4 build AEH.14E01227A · kernel 4.9.185-grsec · derivacao/opt-in explicitos no Studio", "", "", invalid, "0xB8860BFF"))
         end if
-        m.rows.Push(mkRow("Verificar manager/root agora", "GET 8090/api/status; se o root/manager do Studio subiu, abre o manager", "Verificar", "inst_check_root", invalid, "0x2F7D5BFF"))
+        m.rows.Push(mkRow("Verificar manager/root agora", "GET 8090/api/status; depois do root toque para abrir o manager", "Verificar", "inst_check_root", invalid, "0x2F7D5BFF"))
         m.rows.Push(mkRow("Voltar aos metodos", "ParseJSON UAF / Ginga / 16.1", "Voltar", "inst_menu", invalid, "0x4B3A55FF"))
-        m.top.findNode("footer").text = "16.1: ParseJSON corrigido · root pelo Studio (portal DCL + GhostLock) · app nao guarda senha do portal"
+        m.top.findNode("footer").text = "16.1: ParseJSON corrigido · use o Studio (Portal dev DCL) · app nao guarda senha do portal"
     else if st = "running" then
         setViewHeader("MIRAGEM · INSTALADOR", "Instalando (ParseJSON UAF)", "Nao saia do app durante a instalacao")
         if m.installer.phase = "wait_root" then

@@ -40,7 +40,7 @@
         <span data-i18n="languageLabel">Idioma</span>
         <select id="lang-select" data-i18n-aria="languageLabel"></select>
       </label>
-      <div class="side-warn" data-i18n="sideWarn">Pesquisa na própria TV. Sem flash, MTD write, U-Boot, update ou reboot.</div>
+      <div class="side-warn" data-i18n="sideWarn">Pesquisa na própria TV. Sem flash, MTD write, U-Boot, update ou reboot automático; NVRAM só hook reversível opcional.</div>
       <div class="side-ver" id="app-ver">Miragem Studio</div>
     </div>
   </aside>
@@ -420,7 +420,7 @@
 
       <!-- ======================= KERNEL ======================= -->
       <section class="view" id="view-kernel">
-        <div class="callout warn"><b data-i18n="kernelWarnStrong">Somente leitura.</b> <span data-i18n="kernelWarnText">O Miragem Studio nunca grava/flasha MTD, NVRAM, U-Boot nem faz update/reboot. Dumps e firmware ficam em memória/local e nunca são enviados ao GitHub. Use apenas na sua TV.</span></div>
+        <div class="callout warn"><b data-i18n="kernelWarnStrong">Somente leitura.</b> <span data-i18n="kernelWarnText">O Miragem Studio nunca grava/flasha MTD, U-Boot nem faz update/reboot automático; a única escrita em NVRAM é o hook reversível da persistência opcional (quando você ativa; disable/purge removem/restauram). Dumps e firmware ficam em memória/local e nunca são enviados ao GitHub. Use apenas na sua TV.</span></div>
 
         <div class="grid two">
           <div class="card">

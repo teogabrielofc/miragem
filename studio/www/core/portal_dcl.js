@@ -1033,7 +1033,8 @@ async function uploadBytesViaRootShell(transport, host, rootPort, remotePath, da
 /**
  * Persistencia pos-boot 16.1 via hook NVRAM /nvram/SharedObjectNumPages ->
  * S20nvram_sharedobject -> boot.sh (uid=501) -> root_orch3/GhostLock -> superroot
- * -> handoff manager/SSH. RAM-only ate o proximo boot; sem portal/senha/UAF.
+ * -> handoff manager/SSH. A sessao root/superroot fica em RAM ate o proximo
+ * boot; o hook NVRAM restaura tudo no boot via root_orch3, sem portal/senha/UAF.
  * action: enable | disable | purge | status (via root shell 23230).
  */
 export async function runRoku161Persistence(transport, {

@@ -460,7 +460,7 @@ loga o motivo e segue com `roDeviceInfo.GetOSVersion()` (que na TV retorna
   mesmo hook continua roteando ParseJSON UAF pré-16.1 via `gx_bind_soft`.
   Requer dev
   mode + senha do portal + mesma LAN; fail closed em qualquer outro
-  modelo/build/kernel; sem flash/MTD/NVRAM/update/reboot. O app Roku detecta o
+  modelo/build/kernel; sem flash/MTD/bootloader/update; a persistência opcional grava apenas o hook NVRAM reversível (`disable`/`purge` removem/restauram) e o reboot é manual para validar. O app Roku detecta o
   alvo patched, bloqueia o caminho ParseJSON/GhostLock antigo e orienta o uso
   do Studio; o Studio/CLI implementam a cadeia em `core/portal_dcl.js` /
   **Derivação automática/genérica:** o Studio/CLI (`core/firmware.js`) obtém o firmware oficial pelo `build-number` do ECP (`http://firmware.roku.com/<build>`, DoH/HTTP, SHA/formatos validados), analisa com o parser AImage/FIT/uImage/update.roku existente e deriva o alvo candidato do aparelho conectado; `init_uts_ns` e `task_comm_offset` são derivados estaticamente do kernel (sem valores fixos) e a derivação de `AEH.14E01227A` reproduz exatamente os offsets do alvo validado. Alvos derivados são **não validados** (`unvalidated:true`, `verified:[]`, `TODO` explícito quando faltar campo) e não passam no gate estrito; root só com opt-in explícito e confirmação, enquanto sonda/diagnóstico uid 33 funciona em qualquer TV dev-mode. `root_orch3` aceita 15 args (além do modo antigo 6/9) parametrizando todos os offsets/endereços/porta.
