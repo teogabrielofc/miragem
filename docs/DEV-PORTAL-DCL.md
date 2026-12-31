@@ -1,6 +1,8 @@
 # Roku OS 16.1.4 — portal dev DCL + GhostLock (alvo experimental `3930br-16.1.4.1227`)
 
 > **Status:** experimental, oculto e não oficial (`hidden`/`experimental`/`unofficial`), fora do catálogo normal de alvos. Validado somente na **Roku Express 3930BR/3930X** do proprietário em **Roku OS 16.1.4 build 1227 (`AEH.14E01227A`)**, kernel **`4.9.185-grsec`** (build do kernel 2026-12-23, ARMv7, sem KASLR). Não é uma promessa para outras builds/modelos; o gate falha fechado se modelo, build completa, OS ou kernel não casarem.
+>
+> **Técnica legada x alvo validado (importante):** a injeção de comando no portal de desenvolvimento DCL é um **caminho legado do portal dev**, observado no **Telstra TV 2 antigo** (origem pública da técnica em `RebeccaSkittles/Telinux`) e **ainda presente no Roku OS 16.1.4**; ela **não é conceitualmente exclusiva do 16.1**. O que o Miragem valida e libera automaticamente hoje é apenas o alvo **`3930br-16.1.4.1227`**, com o helper `root_orch3`/offsets GhostLock 16.1 e o gate estrito de modelo/build/OS/kernel. Não reivindicamos root em builds antigas ou outras versões sem validar o GhostLock, os offsets e o helper específicos do alvo; o núcleo de portal DCL em `studio/www/core/portal_dcl.js` pode ser reutilizado por futuros alvos validados sem afrouxar o gate atual.
 
 ## 1. Por que o método mudou no 16.1
 
@@ -25,7 +27,7 @@ O `libBrightScript.so` 16.1.4 tem MD5 `6f8aca87288e782baff016249da6740b` (base `
 
 - Sem **flash, escrita em MTD/NVRAM/bootloader, update ou downgrade** (sem flash/MTD/update); root e artefatos são de sessão/RAM (o `/nvram/miragem/ssh` do handoff opcional é apenas staging de SSH, como no fluxo existente).
 - Sem persistência de root no 16.1: `tools/root_persist.sh` e `tools/root_persist_tv.sh` **recusam** `root_method=dev-portal-dcl-ghostlock` / `parsejson_uaf=patched`.
-- Sem credenciais no app/repo/logs: o app Roku **não** conhece a senha do portal e não executa a injeção; ele detecta o 16.1/ParseJSON corrigido e orienta o usuário a usar o Miragem Studio (PC/Android) no método 16.1. O Studio pede a senha no campo já existente e redige logs.
+- Sem credenciais no app/repo/logs: o app Roku **não** conhece a senha do portal e não executa a injeção; ele detecta o 16.1/ParseJSON corrigido e orienta o usuário a usar o Miragem Studio (PC/Android) no método Portal dev DCL (alvo validado 16.1.4). O Studio pede a senha no campo já existente e redige logs.
 - Sem copiar/redistribuir binários ou assets do Telinux: o ZIP DCL placeholder é gerado localmente (`MiragemDevLib`, `data.bin` de 4 MiB), o `root_orch3` é build próprio do projeto a partir de `exploit/roku161/` e o helper não contém IP fixo de PC (o callback original foi removido; logs vão para stderr/`/pkgs/out`).
 - Sem validação além da Express 16.1.4 do proprietário; sem validação de superroot, persistência, outros modelos/builds 16.x ou jailbreak de outros aparelhos.
 
@@ -61,7 +63,7 @@ O `libBrightScript.so` 16.1.4 tem MD5 `6f8aca87288e782baff016249da6740b` (base `
 ## 5. Studio, CLI e app
 
 - **Núcleo compartilhado:** `studio/www/core/portal_dcl.js` (puro JS; roda no Electron, Android WebView e testes Node). Implementa Digest com cache de challenge, multipart, ZIP DCL próprio, sufixo validado, `InstallLib_`/`Convert to squash` com retries, `GET /pkgs/out`, verificação do helper MD5, gate de alvo/build/modelo/kernel, `root_orch3`, verificação `uid=0`/kernel pelo shell root 23230, bundle/handoff best effort e cleanup.
-- **UI:** nova aba **Instalar → 16.1 portal DCL (experimental)**, card no Manager e suporte no wizard (quando o build 16.1.4.1227 casa, explica que o ParseJSON UAF foi corrigido e aponta para o método 16.1). O mesmo campo de IP/senha do portal é usado; o botão só habilita com o alvo exato casado.
+- **UI:** nova aba **Instalar → Portal dev DCL (experimental)**, com subtítulo indicando que foi validado no 16.1.4 e que a injeção DCL é caminho legado do portal dev que pode existir em versões antigas; card no Manager (**Portal dev DCL**) e suporte no wizard (quando o build 16.1.4.1227 casa, explica que o ParseJSON UAF foi corrigido e aponta para o método). O mesmo campo de IP/senha do portal é usado; o botão só habilita com o alvo exato casado — o rótulo é genérico, mas o gate/helper continuam restritos ao alvo 16.1.4.1227.
 - **CLI PC:** `tools/roku161_portal.mjs` (usa o mesmo núcleo/transporte Node). Exemplos:
   - `ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <ip> --dry-run` (só lê ECP, não envia nada);
   - `ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <ip> --no-handoff` (root shell 23230 apenas);

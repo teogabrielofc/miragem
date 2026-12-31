@@ -1,6 +1,10 @@
 #!/usr/bin/env node
-// roku161_portal.mjs - PC CLI wrapper for the experimental Roku OS 16.1.4
-// dev-portal DCL + GhostLock root chain (same JS core as Miragem Studio).
+// roku161_portal.mjs - PC CLI wrapper for the experimental dev-portal DCL +
+// GhostLock root chain (same JS core as Miragem Studio). The DCL injection is
+// a legacy dev-portal path (seen on old Telstra TV 2 and still present in
+// Roku OS 16.1.4); the currently validated helper/offsets and strict target
+// gate remain only 3930br-16.1.4.1227 (Express 3930BR/3930X). Other builds
+// fail closed until a validated target-specific helper/offsets exist.
 //
 // Examples:
 //   ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host 192.168.1.50 --dry-run
@@ -53,7 +57,8 @@ async function main() {
   try { args = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
   if (args.help || !args.host) {
     console.log('usage: ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <tv-ip> [--dry-run] [--no-handoff] [--timeout-ms N]');
-    console.log('       (experimental, hidden target 3930br-16.1.4.1227 only; no flash/MTD/update)');
+    console.log('       (experimental dev-portal DCL; validated target 3930br-16.1.4.1227 only; no flash/MTD/update)');
+    console.log('       DCL injection is a legacy dev-portal path (old Telstra TV 2 / still in 16.1.4); other builds fail closed until a validated target exists.');
     process.exit(args.help ? 0 : 2);
   }
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(args.host)) { console.error('host IPv4 invalido'); process.exit(2); }

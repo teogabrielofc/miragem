@@ -60,17 +60,24 @@ private report) so it can be removed.
 - **Leaked secrets in this repository**: contact the maintainers privately
   before opening a public issue.
 
-## Experimental Roku OS 16.1.4 dev-portal method (hidden/unofficial target)
+## Experimental dev-portal DCL method (validated only on Roku OS 16.1.4 target)
 
-The target `3930br-16.1.4.1227` (Roku Express 3930BR/3930X, OS **16.1.4**
-build **`AEH.14E01227A`**, kernel `4.9.185-grsec`) is **experimental, hidden and
-unofficial** and is outside the normal catalog. The ParseJSON UAF is **patched**
-in 16.1 (the BrightScript interning table now increments the `roString`
-refcount); the new chain uses a command injection in the **dev-mode portal**
-(`InstallLib_...` + `Convert to squash`, uid 33, output in `/pkgs/out`) and then
-the 16.1 GhostLock to a RAM-only root shell on TCP 23230. It requires **dev
-mode + the portal password + the same LAN** and only runs when model, exact
-build, OS and post-root kernel match; all other models/builds fail closed.
+The **dev-portal DCL command injection** (`InstallLib_...` + `Convert to
+squash`, uid 33, output in `/pkgs/out`) is a **legacy developer-portal path**:
+it was observed on the old **Telstra TV 2** and is still present on Roku OS
+**16.1.4**; it is **not conceptually 16.1-only**. The Miragem Studio/CLI label
+is therefore generic (**Portal dev DCL experimental**), but the currently
+validated automated root chain — `root_orch3` GhostLock helper, offsets and
+strict target gate — is limited to the **experimental, hidden and unofficial**
+target `3930br-16.1.4.1227` (Roku Express 3930BR/3930X, OS **16.1.4** build
+**`AEH.14E01227A`**, kernel `4.9.185-grsec`), outside the normal catalog. The
+ParseJSON UAF is **patched** in 16.1 (the BrightScript interning table now
+increments the `roString` refcount). No root is claimed on older builds or
+other versions without target-specific GhostLock/offset/helper validation;
+future validated targets may reuse the portal core without loosening the
+current gate. It requires **dev mode + the portal password + the same LAN** and
+only runs when model, exact build, OS and post-root kernel match; all other
+models/builds fail closed.
 
 - **No flash/MTD/NVRAM/bootloader/update/reboot** and **no root persistence**
   (`root_persist*.sh` reject `root_method=dev-portal-dcl-ghostlock` /

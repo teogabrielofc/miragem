@@ -132,11 +132,13 @@ def test_helper_and_resources():
         assert "ParseJSON UAF corrigido no 16.1" in brs
         assert "Use o Miragem Studio" in brs
         assert "inst_show_portal" in brs
-        assert "16.1 portal DCL" in brs
+        assert "Portal dev DCL (experimental" in brs
+        assert "caminho legado do portal dev" in brs
         # app nao embute senha do portal
         assert "rokudev:" not in brs and "ROKU_PORTAL_PASSWORD" not in brs
     # BRS no app fonte tambem tem o bloqueio/roteamento
     brs = rd("apps/miragem-roku/components/MiragemScene.brs").decode()
+    assert "Portal dev DCL" in brs and "16.1 portal DCL" not in brs
     assert "isPatchedParseJsonTarget" in brs
     assert "if isPatchedParseJsonTarget(kt) then return false" in brs
     assert "p161 = findPatchedParseJsonTarget(info)" in brs
@@ -150,11 +152,13 @@ def test_build_layout_and_docs():
     doc = rd("docs/DEV-PORTAL-DCL.md").decode()
     for s in ("RebeccaSkittles/Telinux", "reimplement", "CVE-2017-11176", "nao se aplica", "4.9.185",
               "AEH.14E01227A", "117", "uid 33", "GhostLock", "16.1", "refcount", "roString",
-              "sem flash", "MTD", "nao validado", "experimental"):
+              "sem flash", "MTD", "nao validado", "experimental", "Telstra TV 2", "legado",
+              "versões antigas", "não é conceitualmente exclusiva", "futuros alvos validados"):
         assert s in doc, s
     security = rd("SECURITY.md").decode()
     assert "16.1" in security and "RebeccaSkittles/Telinux" in security
     assert "portal" in security.lower()
+    assert "Telstra TV 2" in security and "not conceptually 16.1-only" in security
     # root_persist nao pode ativar persistencia em alvo portal 16.1
     for p in ("tools/root_persist.sh", "tools/root_persist_tv.sh"):
         body = rd(p).decode()

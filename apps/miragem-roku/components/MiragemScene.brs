@@ -3261,7 +3261,7 @@ sub activateRow(index as Integer)
         m.installer.stage = "portal"
         m.installer.target = findPatchedParseJsonTarget(getDeviceInfo())
         resetInstallerLog()
-        instLogLine("ParseJSON UAF corrigido no Roku OS 16.1.4; use o metodo experimental do Miragem Studio: Instalar -> 16.1 portal DCL.")
+        instLogLine("ParseJSON UAF corrigido no Roku OS 16.1.4; use o metodo experimental do Miragem Studio: Instalar -> Portal dev DCL (alvo validado 16.1.4).")
         instLogLine("Requer dev mode + senha do portal + mesma LAN; o app nao tem a senha nem executa a injecao uid33/GhostLock 16.1.")
         instLogLine("Sem flash/MTD/update; root do 16.1 e RAM-only. O app segue como manager/status depois que o Studio sobe o manager 8090.")
         m.sel = 0
@@ -5682,7 +5682,8 @@ sub startParseJsonInstall()
         resetInstallerLog()
         instLogLine("ParseJSON UAF corrigido no Roku OS 16.1.4 (tabela de interning passou a segurar o refcount do roString); o metodo ParseJSON/GhostLock do app nao se aplica.")
         instLogLine("Alvo experimental 16.1: " + getStr(p161, "id") + " · build " + getStr(p161, "build") + " · kernel " + getStr(p161, "kernel"))
-        instLogLine("Use o Miragem Studio (PC/Android): Instalar -> 16.1 portal DCL (experimental). O Studio faz a injecao uid33 no portal + GhostLock 16.1 e verifica uid=0/kernel.")
+        instLogLine("Use o Miragem Studio (PC/Android): Instalar -> Portal dev DCL (experimental, alvo 16.1.4). O Studio faz a injecao uid33 no portal + GhostLock 16.1 e verifica uid=0/kernel.")
+        instLogLine("A injecao DCL e caminho legado do portal dev (Telstra TV 2 antigo) e pode existir em versoes antigas; o helper/gate atuais so valem para o alvo 16.1.4.1227.")
         instLogLine("Este app nao conhece a senha do portal dev e nao executa a injecao; requer dev mode + senha do portal + mesma LAN. Sem flash/MTD/update; root RAM-only.")
         instLogLine("Depois do root pelo Studio, toque em Verificar root: se o manager 8090 subir, este app abre o manager; o handoff de manager/SSH e melhor esforco.")
         renderInstallerView()
@@ -5947,7 +5948,7 @@ sub renderInstallerView()
         setViewHeader("MIRAGEM · INSTALADOR", "Instalar root nesta TV", "TV sem root: escolha o metodo de instalacao")
         p161Menu = findPatchedParseJsonTarget(info)
         if p161Menu <> invalid then
-            m.rows.Push(mkRow("ParseJSON UAF corrigido no 16.1", "Alvo " + getStr(p161Menu, "id") + " · build " + getStr(p161Menu, "build") + " · use o Miragem Studio: Instalar -> 16.1 portal DCL (experimental)", "Ver", "inst_show_portal", invalid, "0xB8860BFF"))
+            m.rows.Push(mkRow("ParseJSON UAF corrigido no 16.1", "Alvo " + getStr(p161Menu, "id") + " · build " + getStr(p161Menu, "build") + " · use o Miragem Studio: Instalar -> Portal dev DCL (experimental, alvo 16.1.4)", "Ver", "inst_show_portal", invalid, "0xB8860BFF"))
         else if tgt <> invalid then
             pjAct = "Iniciar"
             pjSub = "descoberta dinamica em runtime -> RCE uid501 -> GhostLock -> superroot -> manager/SSH · tabela opcional " + getStr(tgt, "id")
@@ -5991,7 +5992,7 @@ sub renderInstallerView()
         p161 = findPatchedParseJsonTarget(info)
         if p161 = invalid then p161 = m.installer.target
         setViewHeader("MIRAGEM · INSTALADOR · 16.1", "ParseJSON UAF corrigido no 16.1", "Metodo experimental: Miragem Studio (portal DCL uid33 + GhostLock 16.1)")
-        m.rows.Push(mkRow("Use o Miragem Studio (PC/Android)", "Instalar -> 16.1 portal DCL (experimental) · requer dev mode + senha do portal + mesma LAN", "", "", invalid, "0x2F7D5BFF"))
+        m.rows.Push(mkRow("Use o Miragem Studio (PC/Android)", "Instalar -> Portal dev DCL (experimental, alvo 16.1.4) · injeção DCL é caminho legado do portal dev · requer dev mode + senha do portal + mesma LAN", "", "", invalid, "0x2F7D5BFF"))
         if p161 <> invalid then
             m.rows.Push(mkRow("Alvo 16.1 experimental (oculto)", getStr(p161, "id") + " · " + getStr(p161, "build") + " · " + getStr(p161, "kernel") + " · sem flash/MTD/update; root RAM-only", "", "", invalid, "0xB8860BFF"))
         else

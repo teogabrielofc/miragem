@@ -1,6 +1,10 @@
-// portal_dcl.js - experimental Roku OS 16.1 dev-portal DCL command injection
-// (uid 33) + validated GhostLock root chain (root_orch3) and optional
-// best-effort manager/SSH handoff.
+// portal_dcl.js - experimental dev-portal DCL command injection (uid 33,
+// legacy dev-portal path observed on the old Telstra TV 2 and still present
+// in Roku OS 16.1.4) + validated GhostLock root chain (root_orch3) and
+// optional best-effort manager/SSH handoff.
+// The portal injection core is target-agnostic; the current GhostLock helper,
+// offsets and strict gate are validated only for target 3930br-16.1.4.1227.
+// Future validated targets can reuse the portal core without loosening the gate.
 //
 // Security: only generated/whitelisted helper commands are accepted; no user
 // text is interpolated into the portal filename suffix. The DCL placeholder
