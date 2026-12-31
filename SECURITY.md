@@ -110,3 +110,8 @@ catalog covers H536X 15.0.4.5537 / 15.3.4.2402 (4.9.118) and 16.0.4.853 targets
 is experimental. The 16.1.4.1227 target above is experimental/hidden/unofficial.
 Other builds are unsupported and will likely panic the device. See
 `docs/RE.md` and `docs/DEV-PORTAL-DCL.md`.
+
+
+## Experimental Roku 3 4200X 16.1.4 GhostLock v3 target (UNVALIDATED)
+
+Target `4200x-16.1.4.1227` (Roku 3 4200X, OS 16.1.4 build `04H.14E01227A`, kernel `3.0.82-grsec`) is present as hidden/experimental/unofficial with **`verified: []` and `superroot.verified: []`**. It was derived statically from the official firmware (AImage padded bundle -> uImage self-extracting LZMA -> Linux 3.x absolute kallsyms + ARM disassembly) and compared Python/JS in parity; the v3 plist primitive/zero-write path was only validated in QEMU vanilla 3.0.82, **not on real 4200X hardware**. The strict portal gate rejects it; root/superroot/handoff/persistence require explicit opt-in and confirmation, the ParseJSON/test-ZIP path is blocked on 16.1 (UAF patched), and the portal helper `root_orch3_v3` has no PC callback/IP (logs to stderr//pkgs/out).

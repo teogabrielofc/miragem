@@ -122,9 +122,9 @@ para coleta/port).
 | `kimage` | string | propriedade do kernel: `no KASLR`, `KASLR`, ... |
 | `verified` | array | o que foi testado nessa build: `read`, `root`, `chroot-escape` |
 | `offsets` | object | tabela abaixo; valores hex em string para não perder formatação |
-| `root_method` | string | opcional; `dev-portal-dcl-ghostlock` só no alvo experimental 16.1.4.1227 (exige `parsejson_uaf=patched`, `hidden/experimental/unofficial=true` e `root_chain`) |
+| `root_method` | string | opcional; `dev-portal-dcl-ghostlock` nos alvos experimentais 16.1.4.1227 (Express 3930BR/3930X v2 validado e Roku 3 4200X v3 não validado; exige `parsejson_uaf=patched`, `hidden/experimental/unofficial=true` e `root_chain`) |
 | `parsejson_uaf` | string | opcional; `patched` (16.1.4) ou `vulnerable`; `patched` significa que o app ParseJSON não se aplica |
-| `root_chain` | object | metadados do helper `root_orch3` (`helper`, `helper_md5`, `root_port`, `task_comm_offset`, `init_uts_ns`, `v_rq`, `pcpu0_offset`, `rq0`; `init_uts_ns` e `task_comm_offset` agora são derivados estaticamente do kernel — `init_nsproxy+4` + assinatura Linux e `__set_task_comm`/`__get_task_comm` — e ficam `TODO`/fail-closed se faltarem). Alvos derivados incluem `unvalidated:true`/`root_chain.unvalidated:true` e `verified:[]` |
+| `root_chain` | object | metadados do helper `root_orch3` (v2) ou `root_orch3_v3` (v3) (`impl`, `helper`, `helper_md5`, `root_port`, `task_comm_offset`, `init_uts_ns`, `v_rq`, opcionais `pcpu0_offset`/`rq0`; `init_uts_ns` e `task_comm_offset` são derivados estaticamente — `init_nsproxy+4` + assinatura Linux, `__set_task_comm`/`__get_task_comm` ou fallback `init_task.comm swapper` no 3.0 — e ficam `TODO`/fail-closed se faltarem). Alvos derivados incluem `unvalidated:true`/`root_chain.unvalidated:true` e `verified:[]`; em v3 o helper é obrigatoriamente `roku161_root_orch3_v3.arm`/`root_orch3_v3` e `v_rq` pode ser `0x0` (dinâmico) |
 
 ### 1.1 `offsets`
 
@@ -602,6 +602,44 @@ causaram reboot); outros alvos mantêm o polling original. **Regra:**
 `srpatch` nunca deve ser recompilado com glibc (o caminho clássico 3940X2/AEH
 depende do musl estático); o build `tools/build_parsejson_app.py` preserva o
 `srpatch` musl pré-compilado se `MUSL_CC`/`zig` não estiverem presentes.
+
+### 4200X / 16.0.4.853 (`04H.04E00853A`) — Linux 3.0.82-grsec, GhostLock v3 (experimental, NÃO validado em TV)
+
+O issue #11 trouxe o kernel **3.0.82-grsec** (ARMv7, `_stext=0xc0008000`,
+raw 5.356.676 B SHA-256 `651832e2ed19874fff0860a7717c2cc7d8f8959981fff70519216a546616015d`).
+O alvo `4200x-16.0.4.853` em `kernels.json`/`data/targets/` é **experimental e
+não validado em hardware** (`verified: []`, `superroot.verified: []`,
+`lock_optional: false`), derivado estaticamente pelo `fallback_kernel.py` e
+pelo Studio (`kernel_engine.js`):
+
+- `ghostlock_version: 3` (rtmutex com **plist** no Linux 3.0; caminho separado
+  de v1/v2, sem `stamp_mode`/`dance_mode`/`ghost_buf`/`panic_on_oops`);
+- layout de stack derivado da disassembly: `plist_iov=7`, `plist_addr_off=8`,
+  `plist_namelen=32` (sendmmsg/verify_iovec não tocam `waiter->task`/`lock`);
+- offsets v3: `init_cred=0xc0509038`, `tcp_wmem_data=0xc0522328`,
+  `tcp_wmem_orig=0xc04f3f30`, `__per_cpu_offset=0xc04f2b18`,
+  `runqueues=0xc002cc20`, `rq_curr=0x464`, `rq_idle=0x468`, `task_fs=0x298`,
+  `task_cred=0x29c`, `task_nsproxy=0x2a4`, `task_real_cred=0x31c`,
+  `init_task=0xc04f4fb8`, `init_fs=0xc050b1c0`, `init_nsproxy=0xc0508e98`,
+  `page_offset=0xc0000000`, `task_size=0xbf000000`, `thread_size=0x2000`;
+- superroot grsec 2.2.2 (ctl_table com handler `proc_dointvec`/minmax):
+  `grsec_block=0xc05b64e8`, `grsec_lock=0xc05b6568` (`flag.grsec_lock=0x80`,
+  `apply` com 11 flags, sem `chroot_deny_bad_rename`). O `srpatch` v3 usa
+  `clone(CLONE_FS)+unshare(CLONE_FS)` para recalcular `task+0x3cd`
+  (`gr_chrooted`) e zera flags via `tcp_wmem.data` + `write("0")` restaurado
+  em seguida; `sroot_tool` limpa o resto por sysctl.
+
+Validação estática: `fallback_kernel.py`/`kernel_engine.js` empatam exatamente
+com o alvo 4200X (18 offsets + plist + superroot/flags). O primitivo plist/zero
+write foi validado só em QEMU vanilla 3.0.82 (não no grsec/4200X); persistência,
+root e superroot **não foram testados em TV**. O alvo é aceito apenas com
+modelo `4200X` + kernel/build/OS exatos e `target.env` v3 completo (campos
+plist/tcp_wmem_orig obrigatórios; qualquer TODO/offset inválido bloqueia).
+
+
+### 4200X / 16.1.4.1227 (`04H.14E01227A`) — Linux 3.0.82-grsec, GhostLock v3 + Portal DCL (experimental, NÃO validado em TV)
+
+Análise do firmware oficial `http://firmware.roku.com/04H.14E01227A` (49.201.664 B, HTTP 200, S3 `Last-Modified` 2026-12-30, SHA-1 metadata `7a1e2aba036808c1423764f4261a8a334e040395`, SHA-256 `b8fd1bc8f9f95f7606c9637f4ab145cf457494943cd82646597fbf676879114e`): bundle **AImage com padding 0x00/0xff** entre blocos (parser Python/JS aceita padding); kernel em `section3 kind=0x18` uImage **self-extracting LZMA**, **3.0.82-grsec** ARMv7 (modo ARM, sem KASLR, base `0xc0008000`), build line `#1 SMP PREEMPT Tue Apr 5 23:00:00 UTC 2011`, raw kernel 5.400.164 B SHA-256 `7658c7bca798b51cfe62e3398ff9fa767adba311ce190fc92fe65e213ae3fba4`. Comparado ao 16.0.4 do issue #11 (mesma versão `3.0.82-grsec`), **os offsets mudam**: `init_cred=0xc05130f8`, `tcp_wmem_data=0xc052cd08`, `tcp_wmem_orig=0xc04fdfd8`, `__per_cpu_offset=0xc04fcb18`, `runqueues=0xc002cc40`, `init_task=0xc04ff058`, `init_fs=0xc0515ba0`, `init_nsproxy=0xc0512f58`, `rb_erase=0xc01b8d98`; structs iguais: `rq_curr=0x464`, `rq_idle=0x468`, `task_fs=0x298`, `task_nsproxy=0x2a4`, `task_real_cred=0x31c`, `task_cred=0x29c`, `task_size=0xbf000000`, `thread_size=0x2000`; plist `7/8/32`; superroot `grsec_block=0xc05c20c8`, `grsec_lock=0xc05c2148`, `flag.grsec_lock=0x80`, `flag.romount_protect=0xb0`, `apply` 11 flags (sem `chroot_deny_bad_rename`); portal `init_uts_ns=0xc04ffcac`, `task_comm_offset=0x1f0` (fallback `init_task.comm swapper`), `v_rq=0x0` (dinâmico). Alvo `4200x-16.1.4.1227` em `kernels.json` com `ghostlock_version:3`, `root_method:dev-portal-dcl-ghostlock`, `parsejson_uaf:patched`, `hidden/experimental/unofficial:true`, **`verified:[]` e `superroot.verified:[]`** (não validado em hardware). Root somente via Portal dev DCL/`root_orch3_v3` com opt-in explícito; superroot v3 via `srpatch` tcp_wmem+gr_chrooted (sem zero literal no plist). O ParseJSON/test-ZIP do app não se aplica ao 16.1. O analisador Python/JS derivou os mesmos offsets/plist/superroot/portal (paridade) e o alvo derivado do firmware casa exatamente com `4200x-16.1.4.1227`.
 
 ## 3. Regra de seleção (para instalador e exploit)
 

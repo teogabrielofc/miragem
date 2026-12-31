@@ -2,7 +2,7 @@
 // Puro JS (fflate): roda em Electron/Android/WebView e testes Node. Nao contem firmware/dumps/chaves.
 import { unzipSync, zipSync } from 'fflate';
 import { asBytes, md5 } from './bytes.js';
-import { V2_OFFSET_KEYS, isLegacyH536xIdentity, targetGhostlockVersion, h536xModelMetadataOk } from './kernels.js';
+import { V2_OFFSET_KEYS, V3_OFFSET_KEYS, isLegacyH536xIdentity, targetGhostlockVersion, h536xModelMetadataOk } from './kernels.js';
 
 export const PAYLOAD_OFFSET_KEYS = [
   '_stext', 'init_cred', 'tcp_wmem_data', '__per_cpu_offset', 'runqueues', 'rb_erase', 'current_chrooted',
@@ -10,7 +10,9 @@ export const PAYLOAD_OFFSET_KEYS = [
   'mnt_namespace_root', 'page_offset', 'task_size', 'thread_size',
 ];
 export const PAYLOAD_V2_OFFSET_KEYS = V2_OFFSET_KEYS.slice();
+export const PAYLOAD_V3_OFFSET_KEYS = V3_OFFSET_KEYS.slice();
 export const PAYLOAD_ALL_OFFSET_KEYS = [...PAYLOAD_OFFSET_KEYS, ...PAYLOAD_V2_OFFSET_KEYS];
+const PAYLOAD_KNOWN_OFFSET_KEYS = [...new Set([...PAYLOAD_ALL_OFFSET_KEYS, ...PAYLOAD_V3_OFFSET_KEYS])];
 
 const HEX_RE = /^0x[0-9a-fA-F]{1,8}$/;
 export function isHex32(v) { return typeof v === 'string' && HEX_RE.test(v.trim()); }
@@ -50,7 +52,7 @@ export function validateDerivedTarget(target) {
   const legacy = isLegacyH536xIdentity(target);
   if (!glv) missing.push('ghostlock_version');
   if (legacyId && !legacy) missing.push('legacy_identity');
-  const requiredKeys = glv === 1 ? PAYLOAD_OFFSET_KEYS : PAYLOAD_ALL_OFFSET_KEYS;
+  const requiredKeys = glv === 1 ? PAYLOAD_OFFSET_KEYS : (glv === 3 ? PAYLOAD_V3_OFFSET_KEYS : PAYLOAD_ALL_OFFSET_KEYS);
   for (const k of requiredKeys) {
     if (!isHex32(offsets[k])) missing.push(`offsets.${k}`);
   }
@@ -58,6 +60,11 @@ export function validateDerivedTarget(target) {
     if (!target[k] || isTodo(target[k])) missing.push(k);
   }
   if (!targetModelIdList(target).length) missing.push('model_ids');
+  if (glv === 3) {
+    for (const k of ['plist_iov', 'plist_addr_off', 'plist_namelen']) {
+      if (!Number.isInteger(target[k])) missing.push(k);
+    }
+  }
   if (/^h536x/i.test(String(target.id || ''))) {
     const ids = targetModelIdList(target).map((x) => x.toUpperCase());
     const nums = targetModelList(target, 'model_numbers', 'modelNumbers').map((x) => x.toUpperCase());
@@ -82,6 +89,7 @@ export function validateDerivedTarget(target) {
   if (glv && legacy && glv !== 1) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
   if (glv === 1 && !legacy) errors.push('GhostLock v1 e somente o legacy H536X 15.0.4.5537');
   if (glv === 2 && legacy) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
+  if (glv === 3 && legacy) errors.push('GhostLock v3 proibido no alvo legacy 15.0.4.5537');
   const stampMode = String(target.stamp_mode ?? '').trim().toLowerCase();
   if (stampMode && stampMode !== 'classic' && stampMode !== 'v2') errors.push('stamp_mode invalido (use classic ou v2)');
   if (legacy && stampMode === 'v2') errors.push('stamp_mode=v2 proibido no alvo legacy 15.0.4.5537');
@@ -117,10 +125,30 @@ export function validateDerivedTarget(target) {
     const rc = target.root_chain || {};
     if (!isHex32(rc.init_uts_ns) || !isHex32(rc.task_comm_offset) || !rc.helper_md5 || !Number.isInteger(rc.root_port)) errors.push('root_chain incompleto no alvo portal 16.1');
     if (rc.v_rq !== undefined && rc.v_rq !== null && rc.v_rq !== 'TODO' && !isHex32(rc.v_rq)) errors.push('root_chain.v_rq invalido');
+    if (glv === 3) {
+      if (rc.helper && String(rc.helper) !== 'roku161_root_orch3_v3.arm') errors.push('root_chain.helper v3 invalido');
+      if (rc.impl && String(rc.impl) !== 'root_orch3_v3') errors.push('root_chain.impl v3 invalido');
+    } else if (glv === 2 && rc.helper && String(rc.helper) !== 'roku161_root_orch3.arm') {
+      errors.push('root_chain.helper v2 invalido');
+    }
   }
   if (legacy && glv === 1) {
     for (const k of PAYLOAD_V2_OFFSET_KEYS) {
       if (offsets[k] !== undefined && offsets[k] !== null && String(offsets[k]) !== 'TODO') errors.push(`campo v2 proibido no legacy 15.0.4: ${k}`);
+    }
+  }
+  if (glv === 3) {
+    if (target.stamp_mode !== undefined && target.stamp_mode !== null && String(target.stamp_mode) !== '') errors.push('GhostLock v3 nao aceita stamp_mode');
+    if (target.dance_mode !== undefined && target.dance_mode !== null && String(target.dance_mode) !== '') errors.push('GhostLock v3 nao aceita dance_mode');
+    if (target.stamp_iov !== undefined && target.stamp_iov !== null) errors.push('GhostLock v3 nao aceita stamp_iov');
+    if (target.stamp_shift !== undefined && target.stamp_shift !== null) errors.push('GhostLock v3 nao aceita stamp_shift');
+    for (const k of ['ghost_buf', 'panic_on_oops']) {
+      if (offsets[k] !== undefined && offsets[k] !== null && String(offsets[k]) !== '' && String(offsets[k]) !== 'TODO') errors.push(`campo v2 proibido no GhostLock v3: ${k}`);
+    }
+    const pi = target.plist_iov, pa = target.plist_addr_off, pn = target.plist_namelen;
+    if (Number.isInteger(pi) && Number.isInteger(pa) && Number.isInteger(pn) &&
+        (pi < 0 || pi > 8 || pa < 8 || pa > 16 || pn < (0x10 - pa) + 4 || pa + pn > 0x28 || 0x0c - pa < 0)) {
+      errors.push('layout plist v3 invalido (iov 0..8, addr_off 8..16, namelen sem tocar task/lock)');
     }
   }
   if (!missing.length) {
@@ -132,12 +160,16 @@ export function validateDerivedTarget(target) {
     if (!(po >= 0x40000000)) errors.push('page_offset invalido');
     if (!(ts > 0 && ts <= po)) errors.push('task_size invalido');
     if (!(th >= 0x1000 && th <= 0x10000 && (th & (th - 1)) === 0)) errors.push('thread_size invalido');
-    const addrKeys = ['_stext', 'init_cred', 'tcp_wmem_data', '__per_cpu_offset', 'runqueues', 'rb_erase', 'current_chrooted'];
+    const addrKeys = glv === 3
+      ? ['_stext', 'init_cred', 'tcp_wmem_data', 'tcp_wmem_orig', '__per_cpu_offset', 'runqueues', 'init_task', 'init_fs', 'init_nsproxy']
+      : ['_stext', 'init_cred', 'tcp_wmem_data', '__per_cpu_offset', 'runqueues', 'rb_erase', 'current_chrooted'];
     for (const k of addrKeys) {
       const a = hex32Num(offsets[k]);
       if (!(a >= po && a < 0xfff00000)) errors.push(`${k} fora da faixa de kernel`);
     }
-    const smallKeys = ['rq_curr', 'rq_idle', 'task_fs', 'task_nsproxy', 'task_real_cred', 'task_cred', 'fs_root', 'mnt_namespace_root'];
+    const smallKeys = glv === 3
+      ? ['rq_curr', 'rq_idle', 'task_fs', 'task_nsproxy', 'task_real_cred', 'task_cred']
+      : ['rq_curr', 'rq_idle', 'task_fs', 'task_nsproxy', 'task_real_cred', 'task_cred', 'fs_root', 'mnt_namespace_root'];
     for (const k of smallKeys) {
       const a = hex32Num(offsets[k]);
       if (!(a > 0 && a < 0x2000)) errors.push(`${k} fora da faixa de struct`);
@@ -160,6 +192,9 @@ export function validateDerivedTarget(target) {
       const gb = hex32Num(offsets.ghost_buf);
       if (!(gb >= po && gb < 0xfff00000)) errors.push('ghost_buf fora da faixa de kernel');
       else if (gb & 3) errors.push('ghost_buf desalinhado');
+    } else if (glv === 3) {
+      const wm = hex32Num(offsets.tcp_wmem_orig);
+      if (wm !== null && (wm & 3)) errors.push('tcp_wmem_orig desalinhado');
     }
   }
   const all = [...missing, ...errors];
@@ -189,6 +224,11 @@ export function targetEnvFromTarget(target) {
     `id=${envClean(target.id)}`,
     `ghostlock_version=${glv}`,
   ];
+  if (glv === 3) {
+    lines.push(`plist_iov=${Number(target.plist_iov)}`);
+    lines.push(`plist_addr_off=${Number(target.plist_addr_off)}`);
+    lines.push(`plist_namelen=${Number(target.plist_namelen)}`);
+  }
   if (glv === 2) lines.push(`stamp_mode=${String(target.stamp_mode || 'v2').trim().toLowerCase()}`);
   const danceMode = String(target.dance_mode ?? '').trim().toLowerCase();
   if (glv === 2 && danceMode === 'helper') lines.push('dance_mode=helper');
@@ -222,7 +262,7 @@ export function targetEnvFromTarget(target) {
     `grsec_block=${envClean(sr.grsec_block)}`,
     `grsec_lock=${envClean(sr.grsec_lock)}`,
   );
-  const offsetKeys = glv === 1 ? PAYLOAD_OFFSET_KEYS : PAYLOAD_ALL_OFFSET_KEYS;
+  const offsetKeys = glv === 1 ? PAYLOAD_OFFSET_KEYS : (glv === 3 ? PAYLOAD_V3_OFFSET_KEYS : PAYLOAD_ALL_OFFSET_KEYS);
   for (const k of offsetKeys) lines.push(`${k}=${envClean(offs[k])}`);
   lines.push(`apply=${(sr.apply || []).map(envClean).join(',')}`);
   lines.push(`left_enabled=${(sr.left_enabled || []).map(envClean).join(',')}`);
@@ -241,7 +281,7 @@ export function parseTargetEnv(text) {
     if (eq < 0) continue;
     const k = line.slice(0, eq).trim();
     const v = line.slice(eq + 1).trim();
-    if (PAYLOAD_ALL_OFFSET_KEYS.includes(k)) out.offsets[k] = v;
+    if (PAYLOAD_KNOWN_OFFSET_KEYS.includes(k)) out.offsets[k] = v;
     else if (k.startsWith('flag.')) out.flags[k.slice(5)] = v;
     else if (k.startsWith('flags.')) out.flags[k.slice(6)] = v;
     else if (k === 'apply') out.apply = v ? v.split(',').map((s) => s.trim()).filter(Boolean) : [];

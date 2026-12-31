@@ -247,6 +247,27 @@ os offsets `TODO`). O resultado é **estático**: um alvo novo continua com
 `verified: []`/`_draft` até teste na TV (`read`, `root`, `escape`,
 `superroot`) — não há validação de hardware automática.
 
+**Linux 3.x / GhostLock v3 (plist) e uImage self-extracting (issue #11):**
+o `fallback_kernel.py` e o `kernel_engine.js` agora aceitam kallsyms no layout
+**absoluto** do Linux 3.x/≤4.5 (`kallsyms_addresses[N]` em `u32`, sem
+`kallsyms_relative_base`) além do layout base-relative 4.9/5.x, e detectam
+uImage com header `compression=none` cujo payload é um **stub ARM
+self-extracting + LZMA** (o `raw_kernel` extraído é o vmlinux cru). Para o
+kernel **3.0.82-grsec** do Roku 4200X / OS 16.0.4.853 (`04H.04E00853A`,
+raw SHA-256 `651832e2...616015d`), a análise estática deriva os 18 offsets v3
+(`tcp_wmem_orig=0xc04f3f30`, `init_task=0xc04f4fb8`, `init_fs=0xc050b1c0`,
+`init_nsproxy=0xc0508e98`, `task_real_cred=0x31c`, `task_cred=0x29c`,
+`task_fs=0x298`, `task_nsproxy=0x2a4`, etc.), o layout de stack
+`plist_iov=7`/`plist_addr_off=8`/`plist_namelen=32` e o superroot grsec 2.2.2
+(`grsec_block=0xc05b64e8`, `grsec_lock=0xc05b6568`, `flag.grsec_lock=0x80`;
+handler `proc_dointvec`, sem `proc_dointvec_secure`). Use
+`--ghostlock-version 3` (ou deixe inferir pelo kernel `3.x`) no
+`--kernel`/`--update-roku`; o alvo sai `_draft`/`experimental` com
+`verified: []`. **Nada disso foi executado em TV 4200X**: primitivo plist e
+escrita zero via `tcp_wmem` só foram validados em QEMU vanilla 3.0.82; o
+`target.env` v3 exige `plist_*` e `tcp_wmem_orig` e recusa campos v2/stamp,
+falhando fechado se faltar/invalidar.
+
 **Base alta (kernels `0xc0...`, ex. OS 16 4.9.185-grsec):** o parser aceita
 `kallsyms_relative_base` em `0x80000000..0xefffffff` e literais de
 dados (`init_cred`, `__per_cpu_offset`, `runqueues`) em
@@ -640,3 +661,8 @@ Regras do teste:
    gerenciador aceitando o alvo.
 4. Se você só tem o `update.roku` e ainda não portou, abra uma issue com
    `.github/ISSUE_TEMPLATE/kernel-port.yml` para combinar o trabalho.
+
+
+### Roku 3 4200X 16.1.4 (`04H.14E01227A`) — análise real e alvo experimental v3
+
+O firmware oficial `http://firmware.roku.com/04H.14E01227A` (49.201.664 B, HTTP 200, S3 `Last-Modified` 2026-12-30, SHA-1 metadata `7a1e2aba036808c1423764f4261a8a334e040395`, SHA-256 `b8fd1bc8f9f95f7606c9637f4ab145cf457494943cd82646597fbf676879114e`) é um bundle **AImage com padding 0x00/0xff** entre imagens (o parser Python/JS foi ajustado para pular esse padding sem escanear dentro de payload). A imagem de kernel está em `section3 kind=0x18` (`0x285a000`, `start=0x100`) como uImage **self-extracting LZMA** (`compression=none`, stub ARM + LZMA): kernel **3.0.82-grsec**, ARMv7 modo ARM, sem KASLR, base `0xc0008000`, build line `#1 SMP PREEMPT Tue Apr 5 23:00:00 UTC 2011`, raw kernel 5.400.164 B SHA-256 `7658c7bca798b51cfe62e3398ff9fa767adba311ce190fc92fe65e213ae3fba4`. Embora a versão string seja igual à do kernel 16.0.4 do issue #11, o binário é diferente e os offsets mudam: `init_cred=0xc05130f8`, `tcp_wmem_data=0xc052cd08`, `tcp_wmem_orig=0xc04fdfd8`, `__per_cpu_offset=0xc04fcb18`, `runqueues=0xc002cc40`, `rb_erase=0xc01b8d98`, `init_task=0xc04ff058`, `init_fs=0xc0515ba0`, `init_nsproxy=0xc0512f58`; `rq_curr=0x464`, `rq_idle=0x468`, `task_fs=0x298`, `task_nsproxy=0x2a4`, `task_real_cred=0x31c`, `task_cred=0x29c`, `task_size=0xbf000000`, `thread_size=0x2000`; plist `7/8/32`; superroot `grsec_block=0xc05c20c8`/`grsec_lock=0xc05c2148` (`flag.grsec_lock=0x80`, `romount_protect=0xb0`); portal `init_uts_ns=0xc04ffcac`, `task_comm_offset=0x1f0` (fallback `init_task.comm swapper` quando `__set_task_comm`/`__get_task_comm` não casam no 3.0). O alvo `4200x-16.1.4.1227` foi adicionado em `kernels.json` como experimental/oculto/não oficial com **`verified:[]`/`superroot.verified:[]`** e root só via Portal dev DCL/`root_orch3_v3` com opt-in explícito; **não foi testado em hardware 4200X** (o primitivo v3 só foi validado em QEMU vanilla 3.0.82).

@@ -223,6 +223,36 @@ test('3941X (Marlin) CRH.04E00853A: casa so o alvo 3941x-16.0.4.853; AEH/E4H/G6H
   assert.equal(matchTargets({ ...crhMeta, modelNumber: '', modelName: '' }, KERNELS).matched.length, 0);
 });
 
+test('4200X v3 experimental: casa por modelo 4200X/kernel 3.0.82-grsec/build 04H.04E00853A e target.env v3 valida fail-closed', () => {
+  const hw4200 = { model: '4200X', modelNumber: '4200X', modelName: '', modelDisplay: '' };
+  const meta4200 = dev({ kernel: '3.0.82-grsec', arch: 'armv7', os: '16.0.4', softwareBuild: '853', buildInfo: '04H.04E00853A_@20261028_02:10', uname: 'Linux Roku 3.0.82-grsec armv7l', ...hw4200 });
+  const m = matchTargets(meta4200, KERNELS);
+  assert.equal(m.matched.length, 1);
+  assert.equal(m.best.target.id, '4200x-16.0.4.853');
+  assert.equal(targetGhostlockVersion(m.best.target), 3);
+  assert.equal(m.best.target.experimental, true);
+  assert.equal(validateDerivedTarget(m.best.target).ok, true);
+  const env = targetEnvFromTarget(m.best.target);
+  assert.match(env, /^id=4200x-16\.0\.4\.853$/m);
+  assert.match(env, /^ghostlock_version=3$/m);
+  assert.match(env, /^plist_iov=7$/m);
+  assert.match(env, /^plist_namelen=32$/m);
+  assert.match(env, /^tcp_wmem_orig=0xc04f3f30$/m);
+  assert.equal(/^stamp_mode=/m.test(env), false);
+  const vd = validateTargetEnvForDevice(env, { kernel: '3.0.82-grsec', buildInfo: '04H.04E00853A_@20261028_02:10', ...hw4200 });
+  assert.equal(vd.ok, true, vd.reason);
+  // kernel/build/modelo errados bloqueiam
+  assert.equal(validateTargetEnvForDevice(env, { kernel: '4.9.185-grsec', buildInfo: '04H.04E00853A_@20261028_02:10', ...hw4200 }).ok, false);
+  assert.equal(validateTargetEnvForDevice(env, { kernel: '3.0.82-grsec', buildInfo: '04H.04E00853A_@20261028_02:10', model: 'H536X', modelNumber: 'H536X', modelName: 'PTV24G5YR2CP' }).ok, false);
+  // campo/plist invalido no target.env v3 rejeitado
+  assert.equal(validateTargetEnvForDevice(env.replace(/^plist_namelen=.*$/m, 'plist_namelen=8'), { kernel: '3.0.82-grsec', buildInfo: '04H.04E00853A_@20261028_02:10', ...hw4200 }).ok, false);
+  assert.equal(validateTargetEnvForDevice(env + 'stamp_mode=classic\n', { kernel: '3.0.82-grsec', buildInfo: '04H.04E00853A_@20261028_02:10', ...hw4200 }).ok, false);
+  assert.equal(validateTargetEnvForDevice(env + 'ghost_buf=0xc0509030\n', { kernel: '3.0.82-grsec', buildInfo: '04H.04E00853A_@20261028_02:10', ...hw4200 }).ok, false);
+  assert.equal(validateTargetEnvForDevice(env.replace(/^tcp_wmem_orig=.*$/m, 'tcp_wmem_orig=0xc04f3f31'), { kernel: '3.0.82-grsec', buildInfo: '04H.04E00853A_@20261028_02:10', ...hw4200 }).ok, false);
+  // 4200X nao casa 3941X/3940X2 (mesmo OS/build)
+  assert.equal(matchTargets({ ...meta4200, kernel: '4.9.185-grsec', buildInfo: 'CRH.04E00853A_@20261028_02:10' }, KERNELS).matched.some((x) => x.target.id === '4200x-16.0.4.853'), false);
+});
+
 test('Studio/discovery/persistencia: G000X/TCL/H000X nao recebem GhostLock; H536X v1/v2 seguem e target.env leva modelo especifico', () => {
   const leg = KERNELS.targets.find((x) => x.id === 'h536x-15.0.4.5537');
   const v2 = KERNELS.targets.find((x) => x.id === 'h536x-15.3.4.2402');

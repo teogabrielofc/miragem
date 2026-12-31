@@ -78,6 +78,61 @@ test('payload: validacao bloqueia TODO/ausente/faixa/arch/grsec incoerente', () 
   assert.equal(validateDerivedTarget(leg).missing.length, 0);
 });
 
+test('payload v3 (GhostLock 3.0/plist): valida/gere target.env fail-closed e preserva v1/v2', () => {
+  const v3base = () => JSON.parse(JSON.stringify(KERNELS.targets.find((x) => x.id === '4200x-16.0.4.853')));
+  const ok = v3base();
+  const ov = validateDerivedTarget(ok);
+  assert.equal(ov.ok, true, ov.reason);
+  assert.equal(ok.ghostlock_version, 3);
+  assert.ok(ok.plist_iov === 7 && ok.plist_addr_off === 8 && ok.plist_namelen === 32);
+  const env = targetEnvFromTarget(ok);
+  assert.match(env, /^ghostlock_version=3$/m);
+  assert.match(env, /^plist_iov=7$/m);
+  assert.match(env, /^plist_addr_off=8$/m);
+  assert.match(env, /^plist_namelen=32$/m);
+  assert.match(env, /^tcp_wmem_orig=0xc04f3f30$/m);
+  assert.match(env, /^init_task=0xc04f4fb8$/m);
+  assert.equal(/^(stamp_mode|dance_mode|stamp_iov|stamp_shift|ghost_buf|panic_on_oops)=/m.test(env), false);
+  const parsed = parseTargetEnv(env);
+  assert.equal(parsed.ghostlock_version, '3');
+  assert.equal(parsed.plist_iov, '7'); assert.equal(parsed.plist_addr_off, '8'); assert.equal(parsed.plist_namelen, '32');
+  assert.equal(parsed.offsets.tcp_wmem_orig, '0xc04f3f30');
+  assert.equal(parsed.offsets.ghost_buf, undefined);
+  const cases = [];
+  for (const k of ['plist_iov', 'plist_addr_off', 'plist_namelen']) { const x = v3base(); delete x[k]; cases.push(x); }
+  for (const [k, v] of [['plist_iov', 9], ['plist_addr_off', 4], ['plist_addr_off', 17], ['plist_namelen', 8], ['plist_namelen', 64]]) {
+    const x = v3base(); x[k] = v; cases.push(x);
+  }
+  { const x = v3base(); x.stamp_mode = 'classic'; cases.push(x); }
+  { const x = v3base(); x.dance_mode = 'helper'; cases.push(x); }
+  { const x = v3base(); x.stamp_shift = 0; cases.push(x); }
+  { const x = v3base(); x.offsets.ghost_buf = '0xc0509030'; cases.push(x); }
+  { const x = v3base(); x.offsets.panic_on_oops = '0xc0008000'; cases.push(x); }
+  { const x = v3base(); delete x.offsets.tcp_wmem_orig; cases.push(x); }
+  { const x = v3base(); x.offsets.tcp_wmem_orig = '0xc04f3f31'; cases.push(x); }
+  { const x = v3base(); x.offsets._stext = 'TODO'; cases.push(x); }
+  for (const x of cases) {
+    const v = validateDerivedTarget(x);
+    assert.equal(v.ok, false, JSON.stringify(x).slice(0, 160));
+    assert.ok(v.missing.length > 0 || v.errors.length > 0);
+    assert.throws(() => targetEnvFromTarget(x), /incompleto|invalido/);
+  }
+  const legV3 = legacyTarget(); legV3.ghostlock_version = 3;
+  assert.equal(validateDerivedTarget(legV3).ok, false);
+  // preserva v1 e v2
+  for (const id of ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3941x-16.0.4.853']) {
+    const t = KERNELS.targets.find((x) => x.id === id);
+    assert.equal(validateDerivedTarget(t).ok, true, id);
+  }
+  // ZIP derivado com v3
+  const out = buildPatchedAppZip({ baseZipBytes: BASE_ZIP, target: v3base(), kernelsDoc: KERNELS, date: '2026-12-21' });
+  const files = unzipSync(out.zipBytes);
+  const zenv = parseTargetEnv(dec.decode(files['bin/target.env']));
+  assert.equal(zenv.id, '4200x-16.0.4.853'); assert.equal(zenv.ghostlock_version, '3');
+  assert.equal(zenv.plist_iov, '7'); assert.equal(zenv.offsets.tcp_wmem_orig, '0xc04f3f30');
+  assert.equal(/^stamp_mode=/m.test(dec.decode(files['bin/target.env'])), false);
+});
+
 test('payload: target.env runtime completo e parser JS; kernelsDoc prepend/substitui sem mutar base', () => {
   const t = newTarget();
   const env = targetEnvFromTarget(t);
@@ -107,7 +162,7 @@ test('payload: target.env runtime completo e parser JS; kernelsDoc prepend/subst
   }
   // default/latest do kernels.json = 15.3.4 e os seis alvos presentes
   assert.equal(KERNELS.default_target, 'h536x-15.3.4.2402');
-  assert.deepEqual(KERNELS.targets.map((x) => x.id), ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853', '3930br-16.0.4.853', '4850x-16.0.4.853', '3941x-16.0.4.853', '3930br-16.1.4.1227']);
+  assert.deepEqual(KERNELS.targets.map((x) => x.id), ['h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853', '3930br-16.0.4.853', '4850x-16.0.4.853', '3941x-16.0.4.853', '3930br-16.1.4.1227', '4200x-16.0.4.853', '4200x-16.1.4.1227']);
   assert.equal(KERNELS.targets[0].ghostlock_version, 1);
   assert.equal(KERNELS.targets[1].ghostlock_version, 2);
   assert.equal(KERNELS.targets[2].ghostlock_version, 2);
@@ -119,6 +174,12 @@ test('payload: target.env runtime completo e parser JS; kernelsDoc prepend/subst
   assert.equal(KERNELS.targets[6].experimental, true);
   assert.equal(KERNELS.targets[6].root_method, 'dev-portal-dcl-ghostlock');
   assert.equal(KERNELS.targets[6].parsejson_uaf, 'patched');
+  assert.equal(KERNELS.targets[7].ghostlock_version, 3);
+  assert.equal(KERNELS.targets[7].experimental, true);
+  assert.equal(KERNELS.targets[8].ghostlock_version, 3);
+  assert.equal(KERNELS.targets[8].root_method, 'dev-portal-dcl-ghostlock');
+  assert.equal(KERNELS.targets[8].parsejson_uaf, 'patched');
+  assert.equal(KERNELS.targets[8].experimental, true);
   assert.equal(p.flags.harden_ptrace, '0x60');
   assert.equal(p.flags.grsec_lock, t.superroot.flags.grsec_lock);
   assert.deepEqual(p.apply, t.superroot.apply);
@@ -335,7 +396,7 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
     }
     assert.ok(Buffer.from(z['bin/srpatch']).includes(Buffer.from('musl')), 'srpatch musl no ZIP');
   }
-  assert.ok(z['bin/kernels.json'] && z['data/targets/h536x-15.0.4.5537.env'] && z['data/targets/h536x-15.3.4.2402.env'] && z['data/targets/3940x2-16.0.4.853.env'] && z['data/targets/3940x2-16.0.4.853.json'] && z['data/targets/3930br-16.0.4.853.env'] && z['data/targets/3930br-16.0.4.853.json'] && z['data/targets/4850x-16.0.4.853.env'] && z['data/targets/4850x-16.0.4.853.json'] && z['data/targets/3941x-16.0.4.853.env'] && z['data/targets/3941x-16.0.4.853.json']);
+  assert.ok(z['bin/kernels.json'] && z['data/targets/h536x-15.0.4.5537.env'] && z['data/targets/h536x-15.3.4.2402.env'] && z['data/targets/3940x2-16.0.4.853.env'] && z['data/targets/3940x2-16.0.4.853.json'] && z['data/targets/3930br-16.0.4.853.env'] && z['data/targets/3930br-16.0.4.853.json'] && z['data/targets/4850x-16.0.4.853.env'] && z['data/targets/4850x-16.0.4.853.json'] && z['data/targets/3941x-16.0.4.853.env'] && z['data/targets/3941x-16.0.4.853.json'] && z['data/targets/4200x-16.0.4.853.env'] && z['data/targets/4200x-16.0.4.853.json'] && z['data/targets/4200x-16.1.4.1227.env'] && z['data/targets/4200x-16.1.4.1227.json']);
   assert.equal(z['data/targets/3930br-15.3.4.2402.env'], undefined);
   assert.equal(z['data/targets/3930br-15.3.4.2402.json'], undefined);
   assert.ok(dec.decode(z['bin/kernels.json']).includes('"model_ids"'));
@@ -365,6 +426,14 @@ test('runtime-config C/app: target_config parser, binarios usam CFG, after_root 
   assert.equal(t3941Json.experimental, undefined);
   assert.deepEqual(t3941Json.verified, ['read', 'root', 'chroot-escape', 'superroot']);
   assert.deepEqual(t3941Json.superroot.verified, ['mount', 'proc', 'dmesg', 'chmod', 'mknod', 'unix', 'shmat', 'sysctl']);
+  const t4200Txt = dec.decode(z['data/targets/4200x-16.0.4.853.env']);
+  assert.ok(t4200Txt.includes('id=4200x-16.0.4.853') && t4200Txt.includes('ghostlock_version=3'));
+  assert.ok(t4200Txt.includes('plist_iov=7') && t4200Txt.includes('tcp_wmem_orig=0xc04f3f30'));
+  assert.equal(/^stamp_mode=/m.test(t4200Txt), false);
+  const t4200Json = JSON.parse(dec.decode(z['data/targets/4200x-16.0.4.853.json']));
+  assert.equal(t4200Json.ghostlock_version, 3);
+  assert.deepEqual(t4200Json.verified, []);
+  assert.deepEqual(t4200Json.superroot.verified, []);
   const binAfter = dec.decode(z['bin/after_root.sh']);
   assert.ok(binAfter.includes('step grsec_lock --no-prim --allow-lock'));
   assert.equal(/step grsec_lock --allow-lock/.test(binAfter), false);

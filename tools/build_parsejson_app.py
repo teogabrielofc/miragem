@@ -9,7 +9,7 @@ Variaveis: ARMEL_ROOT (default ../brightscript-re/armel-root).
 Nao toca no brightscript-dump, no fluxo Ginga (payload/<id>/gx_bind.rld,
 exploit/gx_bind.c, auto_root.py etc.) nem em firmware.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, zipfile
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "apps", "miragem-roku")
@@ -275,19 +275,23 @@ def stage_assets():
                "fs_root", "mnt_namespace_root", "rb_erase", "current_chrooted",
                "page_offset", "task_size", "thread_size")
     v2_keys = ("ghost_buf", "init_task", "init_fs", "init_nsproxy", "panic_on_oops")
+    v3_keys = ("_stext", "init_cred", "tcp_wmem_data", "tcp_wmem_orig",
+               "__per_cpu_offset", "runqueues", "rq_curr", "rq_idle",
+               "task_fs", "task_nsproxy", "task_real_cred", "task_cred",
+               "init_task", "init_fs", "init_nsproxy",
+               "page_offset", "task_size", "thread_size")
+    hex_re = re.compile(r"^0[xX][0-9a-fA-F]{1,8}$")
 
     def target_env_text(t):
         sr = t["superroot"]
         offs = t.get("offsets") or {}
         ver = t.get("ghostlock_version")
-        if ver not in (1, 2):
-            raise SystemExit("target %s sem ghostlock_version explicito (1 ou 2)" % t.get("id"))
+        if isinstance(ver, bool) or ver not in (1, 2, 3):
+            raise SystemExit("target %s sem ghostlock_version explicito (1, 2 ou 3)" % t.get("id"))
         legacy = (t.get("id") == "h536x-15.0.4.5537" and t.get("kernel") == "4.9.118" and
                   "04E05537A" in str(t.get("build") or ""))
         if legacy and ver != 1:
             raise SystemExit("target legacy 15.0.4 exige ghostlock_version=1")
-        if not legacy and ver != 2:
-            raise SystemExit("target nao-legacy exige ghostlock_version=2")
         root_method = str(t.get("root_method") or "").strip()
         parsejson_uaf = str(t.get("parsejson_uaf") or "").strip()
         if root_method and root_method != "dev-portal-dcl-ghostlock":
@@ -305,6 +309,34 @@ def stage_assets():
                     raise SystemExit("target %s: root_chain.%s ausente" % (t.get("id"), rk))
             if not isinstance(rc.get("root_port"), int):
                 raise SystemExit("target %s: root_chain.root_port invalido" % t.get("id"))
+        if not legacy and ver not in (2, 3):
+            raise SystemExit("target nao-legacy exige ghostlock_version=2 ou 3")
+        plist_iov = plist_addr_off = plist_namelen = None
+        if ver == 3:
+            if t.get("stamp_mode") not in (None, "") or t.get("stamp_iov") is not None or t.get("stamp_shift") is not None:
+                raise SystemExit("target %s GhostLock v3 nao aceita stamp_mode/stamp_iov/stamp_shift" % t.get("id"))
+            if str(t.get("dance_mode") or "inline").strip().lower() != "inline":
+                raise SystemExit("target %s GhostLock v3 nao aceita dance_mode=helper" % t.get("id"))
+            for k in ("plist_iov", "plist_addr_off", "plist_namelen"):
+                raw = t.get(k)
+                if isinstance(raw, bool) or raw is None:
+                    raise SystemExit("target %s sem %s (GhostLock v3)" % (t.get("id"), k))
+                try:
+                    iv = int(raw)
+                except Exception:
+                    raise SystemExit("target %s com %s invalido" % (t.get("id"), k))
+                if iv != raw and str(iv) != str(raw):
+                    raise SystemExit("target %s com %s invalido" % (t.get("id"), k))
+                if k == "plist_iov": plist_iov = iv
+                elif k == "plist_addr_off": plist_addr_off = iv
+                else: plist_namelen = iv
+            min_len = (0x10 - plist_addr_off) + 4
+            if (plist_iov < 0 or plist_iov > 8 or plist_addr_off < 8 or plist_addr_off > 0x10 or
+                    plist_namelen < min_len or plist_addr_off + plist_namelen > 0x28 or 0x0c - plist_addr_off < 0):
+                raise SystemExit("target %s com layout plist v3 invalido (iov 0..8, addr_off 8..16, namelen sem tocar task/lock)" % t.get("id"))
+            for k in ("ghost_buf", "panic_on_oops"):
+                if k in offs and offs.get(k):
+                    raise SystemExit("target %s GhostLock v3 nao aceita campo v2 %s" % (t.get("id"), k))
         stamp_mode = None
         if ver == 2:
             stamp_mode = str(t.get("stamp_mode") or "v2").strip().lower()
@@ -356,6 +388,10 @@ def stage_assets():
             "id=%s" % t.get("id", ""),
             "ghostlock_version=%d" % ver,
         ]
+        if ver == 3:
+            lines.append("plist_iov=%d" % plist_iov)
+            lines.append("plist_addr_off=%d" % plist_addr_off)
+            lines.append("plist_namelen=%d" % plist_namelen)
         if ver == 2:
             lines.append("stamp_mode=%s" % stamp_mode)
         if dance_mode == "helper":
@@ -393,10 +429,17 @@ def stage_assets():
             "grsec_block=%s" % sr.get("grsec_block", ""),
             "grsec_lock=%s" % sr.get("grsec_lock", ""),
         ]
-        keys = v1_keys if ver == 1 else v1_keys + v2_keys
+        if ver == 1:
+            keys = v1_keys
+        elif ver == 2:
+            keys = v1_keys + v2_keys
+        else:
+            keys = v3_keys
         for k in keys:
             if k not in offs:
                 raise SystemExit("target %s sem offset %s" % (t.get("id"), k))
+            if ver == 3 and not hex_re.match(str(offs[k])):
+                raise SystemExit("target %s com offset %s invalido no GhostLock v3" % (t.get("id"), k))
             lines.append("%s=%s" % (k, offs[k]))
         if ver == 1:
             for k in v2_keys:
@@ -549,6 +592,9 @@ def build_zip(out):
     p = os.path.join(tools_dir, "roku161_root_orch3.arm")
     if os.path.isfile(p):
         files.append((p, "data/roku161_root_orch3.arm", 0o755))
+    p = os.path.join(tools_dir, "roku161_root_orch3_v3.arm")
+    if os.path.isfile(p):
+        files.append((p, "data/roku161_root_orch3_v3.arm", 0o755))
     p = os.path.join(ROOT, "exploit", "roku161", "handoff.sh")
     if os.path.isfile(p):
         files.append((p, "data/handoff.sh", 0o755))

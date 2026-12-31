@@ -5,9 +5,10 @@ import { base64ToBytes, bytesToBase64, utf8Encode, utf8Decode, md5, formatBytes 
 import { getDeviceInfo, getApps, getActiveApp, ecpKeypress, ecpLaunch, maskSerial, isEcpForbidden } from './core/ecp.js';
 import { probeDevice, rebuildChecks, scanSubnet, deriveSubnet, DEFAULT_PORTS, managerUrl, listApps } from './core/discovery.js';
 import { installZipViaPortal } from './core/portal.js';
-import { evaluatePortalRouting, runRoku161PortalRoot, runRoku161ManagerHandoff, runRoku161Persistence, cleanupRoku161Temp, runPortalDclProbe, validatePortalRootTarget, extractZipEntry } from './core/portal_dcl.js';
+import { evaluatePortalRouting, runRoku161PortalRoot, runRoku161ManagerHandoff, runRoku161Persistence, cleanupRoku161Temp, runPortalDclProbe, validatePortalRootTarget, extractZipEntry, portalHelperName } from './core/portal_dcl.js';
 import { downloadOfficialFirmware, analyzeFirmwareBytes, derivePortalTargetFromAnalysis, summarizeFirmwareAnalysis, normalizeBuildNumber, firmwareUrlForBuild } from './core/firmware.js';
 import { getManagerStatus, getSuperroot, getSysinfo, getDiag, pollManagerStatus, getPersistence } from './core/manager.js';
+import { parsejsonTestZipRoute } from './core/method_routing.js';
 import { U501Client, collectViaU501, dumpMtdReadonly } from './core/u501.js';
 import { parseKallsyms, evaluateCollection, buildKernelDraft, validateDraftAgainstKernels, summarizeCollection, SYMBOL_KEYS, OFFSET_KEYS } from './core/kernels.js';
 import { analyzeKernelBytesAsync, analyzeSymbolsText, looksLikeSymbolsText, sanitizeBinaryAnalysis } from './core/binary.js';
@@ -909,12 +910,14 @@ function renderR161Status() {
   if (bar) bar.style.width = !state.r161.running ? (state.r161.phase === 'done' ? '100%' : '0%') : `${Math.min(95, 15 + order.indexOf(cur) * 20)}%`;
   const routing = r161Routing();
   const gate = routing.gate || { ok: false, reason: 'no_kernels' };
+  const cand = routing.candidate || null;
   const anyTarget = (state.kernelsDoc?.targets || []).find((x) => x.root_method === 'dev-portal-dcl-ghostlock') || null;
-  const tgt = gate.ok ? gate.target : anyTarget;
+  const tgt = gate.ok ? gate.target : cand;
+  const allowUnv = !!($('r161-allow-unvalidated')?.checked);
   const tag = $('r161-target-tag');
-  if (tag) tag.textContent = gate.ok ? tgt.id : t('r161GenericTag');
+  if (tag) tag.textContent = gate.ok ? tgt.id : (cand ? `${cand.id} · ${t('r161UnvalidatedTag')}` : t('r161GenericTag'));
   const targetId = tgt ? tgt.id : '—';
-  const build = gate.ok ? `${tgt.build} · OS ${tgt.os} · ${tgt.kernel}` : (anyTarget ? `${anyTarget.build} · ${anyTarget.os}` : '—');
+  const build = gate.ok ? `${tgt.build} · OS ${tgt.os} · ${tgt.kernel}` : (cand ? `${cand.build} · OS ${cand.os} · ${cand.kernel}` : (anyTarget ? `${anyTarget.build} · ${anyTarget.os}` : '—'));
   const dev = r161DeviceMeta();
   const probe = state.r161.probe;
   const probeText = probe
@@ -940,7 +943,7 @@ function renderR161Status() {
   const status = $('r161-status');
   if (status) {
     status.innerHTML = [
-      kv(t('r161KvTarget'), gate.ok ? `${targetId} · ${tgt.build}` : t('r161NoTarget'), gate.ok ? 'ok' : 'warn'),
+      kv(t('r161KvTarget'), gate.ok ? `${targetId} · ${tgt.build}` : (cand ? `${targetId} · ${tgt.build} · ${t('r161UnvalidatedTag')}` : t('r161NoTarget')), gate.ok ? 'ok' : 'warn'),
       kv(t('r161KvBuild'), build),
       kv(t('r161KvParsejson'), routing.parsejsonPatched ? t('r161ParsePatched') : '—', routing.parsejsonPatched ? 'ok' : ''),
       kv(t('r161KvRouting'), t(routing.noteKey, { os: routing.osVersion || '?' }), routing.is161Plus ? 'warn' : '', 'wide'),
@@ -959,13 +962,14 @@ function renderR161Status() {
   }
   const genericNote = $('r161-generic-note');
   if (genericNote) {
-    genericNote.classList.toggle('hidden', !!gate.ok);
-    if (!gate.ok) genericNote.textContent = t('r161GenericWarn');
+    genericNote.classList.toggle('hidden', !!(gate.ok || cand));
+    if (!gate.ok && !cand) genericNote.textContent = t('r161GenericWarn');
   }
   const btn = $('btn-r161-root');
   if (btn) {
-    btn.disabled = !!(state.r161.running || !gate.ok);
-    btn.title = !gate.ok ? t('r161RootBlocked', { reason: gate.reason || '?' }) : '';
+    const canRoot = !!gate.ok || !!(cand && allowUnv);
+    btn.disabled = !!(state.r161.running || !canRoot);
+    btn.title = gate.ok ? '' : (cand ? (allowUnv ? t('r161DerivedWarn') : t('r161DerivedNeedsConfirm')) : t('r161RootBlocked', { reason: gate.reason || '?' }));
   }
   const probeBtn = $('btn-r161-probe');
   if (probeBtn) probeBtn.disabled = !!(state.r161.running || state.r161.deriving);
@@ -991,9 +995,12 @@ async function deriveR161(useLocalFile = false) {
   state.r161.deriving = true;
   renderR161Status();
   try {
-    const hr = await transport.readResource('roku161_root_orch3.arm');
-    const helperBytes = base64ToBytes(hr.base64);
-    const helperMd5 = md5(helperBytes);
+    const hr2 = await transport.readResource('roku161_root_orch3.arm');
+    const hr3 = await transport.readResource('roku161_root_orch3_v3.arm');
+    const helperMd5ByVersion = {
+      2: md5(base64ToBytes(hr2.base64)),
+      3: md5(base64ToBytes(hr3.base64)),
+    };
     let analysis;
     if (useLocalFile) {
       const picked = await transport.openFile({
@@ -1017,7 +1024,8 @@ async function deriveR161(useLocalFile = false) {
     }
     const knownDoc = state.kernelsDoc || { targets: [] };
     const dr = derivePortalTargetFromAnalysis(analysis, {
-      device: r161DeviceMeta(), helperMd5, knownDoc, firmwareBuild: analysis.build || '', firmwareSha256: analysis.sha256 || '',
+      device: r161DeviceMeta(), helperMd5: helperMd5ByVersion[2], helperMd5ByVersion,
+      knownDoc, firmwareBuild: analysis.build || '', firmwareSha256: analysis.sha256 || '',
     });
     dr.analysis = summarizeFirmwareAnalysis(analysis);
     state.r161.derived = dr;
@@ -1054,7 +1062,7 @@ async function executeR161Root(target, useDerived) {
   rlog(t(useDerived ? 'r161LogStartUnvalidated' : 'r161LogStart', { ip, id: target.id, build: target.build }), useDerived ? 'warn' : 'info');
   renderR161Status();
   try {
-    const hr = await transport.readResource('roku161_root_orch3.arm');
+    const hr = await transport.readResource(portalHelperName(target));
     const helperBytes = base64ToBytes(hr.base64);
     const zipR = await transport.readResource(MIRAGEM_ZIP_NAME);
     const appZipBytes = base64ToBytes(zipR.base64);
@@ -1168,10 +1176,19 @@ async function runRoku161() {
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) { toast(t('installInvalidIpToast'), 'err'); return; }
   state.ip = ip; state.digestUser = $('digest-user').value.trim() || 'rokudev';
   if (!state.kernelsDoc) { try { const kr = await transport.readResource('kernels.json'); state.kernelsDoc = JSON.parse(utf8Decode(base64ToBytes(kr.base64))); } catch { /* ignore */ } }
-  const gate = r161Routing().gate;
+  const routing = r161Routing();
+  const gate = routing.gate;
+  const cand = routing.candidate || null;
   if (!gate.ok) {
-    const msg = t('r161ErrDeviceMismatch', { reason: gate.reason || '?' });
-    rlog(msg, 'error'); toast(msg, 'err'); setMethod('roku161'); renderR161Status(); return;
+    if (!cand) {
+      const msg = t('r161ErrDeviceMismatch', { reason: gate.reason || '?' });
+      rlog(msg, 'error'); toast(msg, 'err'); setMethod('roku161'); renderR161Status(); return;
+    }
+    if (!$('r161-allow-unvalidated')?.checked) { toast(t('r161DerivedNeedsConfirm'), 'warn'); return; }
+    const msg = t('r161ConfirmUnvalidated', { id: cand.id || '?', build: cand.build || '?', sha: String(cand.derived_from?.firmware_sha256 || '').slice(0, 16) || '—' });
+    if (!confirm(msg)) return;
+    await executeR161Root(cand, true);
+    return;
   }
   if (!confirm(t('r161Confirm'))) return;
   await executeR161Root(gate.target, false);
@@ -1880,6 +1897,13 @@ async function finalizeApplyResult({ result, failure = '', from = 'manager' } = 
 async function applyDerivedTargetRoot({ from = 'manager' } = {}) {
   if (state.applyRunning) return;
   const target = currentDerivedTarget();
+  const route = parsejsonTestZipRoute(state.device?.summary || {}, target);
+  if (!route.allowed) {
+    const msg = t(route.messageKey || 'autoportPayloadBlocked161');
+    log(msg, 'error'); if (from === 'wizard') wlog(msg, 'error'); toast(msg, 'err');
+    setMethod('roku161');
+    return;
+  }
   const v = validateDerivedTarget(target);
   if (!v.ok) {
     const msg = `${t('autoportPayloadBlocked')} · ${v.reason || '?'}`;

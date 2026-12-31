@@ -17,6 +17,22 @@ O Studio/CLI agora **obtém o kernel do firmware oficial pelo `build-number` do 
 - **Helper `root_orch3` parametrizado:** além dos 6/9 args antigos (compatibilidade preservada), o modo de **15 args** recebe todos os campos específicos do alvo (`init_nsproxy init_cred init_fs init_uts_ns panic_on_oops v_rq runqueues pcpu_read rq_curr_off init_task task_fs task_real_cred task_cred task_comm_off root_port`); `V_RQ` continua sendo calculado dinamicamente via `__per_cpu_offset[0]`; `v_rq=0x0` é aceito/ignorado no modo dinâmico quando o alvo é derivado. O MD5 do helper é conferido contra `root_chain.helper_md5` antes de qualquer upload. O `root_orch3` também aceita um 16º arg opcional (`post_script`) executado como root antes do root shell; o boot persistente usa esse gancho para rodar `rootpersist_after.sh` (superroot + probes + `handoff.sh`).
 
 
+## 0.2 Roku 3 4200X 16.1.4 — GhostLock v3 plist + helper `root_orch3_v3` (experimental, NÃO validado em TV)
+
+O firmware oficial **`04H.14E01227A`** (Roku OS 16.1.4.1227, Roku 3 4200X/Austin) foi baixado de `http://firmware.roku.com/04H.14E01227A` (HTTP 200, 49.201.664 B, `Last-Modified` 2026-12-30, SHA-1 de metadata `7a1e2aba036808c1423764f4261a8a334e040395`, SHA-256 `b8fd1bc8f9f95f7606c9637f4ab145cf457494943cd82646597fbf676879114e`) e analisado localmente (fora do repo) com o analisador 3.x (Python e JS em paridade). O container é um **bundle AImage com padding 0x00/0xff entre imagens** (o parser Python/JS agora aceita esse padding), com kernel em `section3 kind=0x18` uImage **self-extracting LZMA**:
+
+- kernel **`3.0.82-grsec`** ARMv7 (modo ARM, sem KASLR, base `0xc0008000`), build line `#1 SMP PREEMPT Tue Apr 5 23:00:00 UTC 2011`, raw kernel 5.400.164 B SHA-256 `7658c7bca798b51cfe62e3398ff9fa767adba311ce190fc92fe65e213ae3fba4` (diferente do kernel 16.0.4 do issue #11, embora a versão seja a mesma: offsets mudam);
+- offsets derivados: `_stext=0xc0008000`, `init_cred=0xc05130f8`, `tcp_wmem_data=0xc052cd08`, `tcp_wmem_orig=0xc04fdfd8`, `__per_cpu_offset=0xc04fcb18`, `runqueues=0xc002cc40`, `rq_curr=0x464`, `rq_idle=0x468`, `task_fs=0x298`, `task_nsproxy=0x2a4`, `task_real_cred=0x31c`, `task_cred=0x29c`, `init_task=0xc04ff058`, `init_fs=0xc0515ba0`, `init_nsproxy=0xc0512f58`, `page_offset=0xc0000000`, `task_size=0xbf000000`, `thread_size=0x2000`; plist `plist_iov=7`, `plist_addr_off=8`, `plist_namelen=32`;
+- superroot grsec 2.2.2: `grsec_block=0xc05c20c8`, `grsec_lock=0xc05c2148`, `flag.grsec_lock=0x80`, `flag.romount_protect=0xb0`, `apply` 11 flags (sem `chroot_deny_bad_rename`), método `ghostlock-v3-plist-tcp-wmem-zero`;
+- portal: `init_uts_ns=0xc04ffcac`, `task_comm_offset=0x1f0` (fallback `init_task.comm` `swapper` quando o padrão de disassembly de `__set_task_comm`/`__get_task_comm` não se aplica ao 3.0), `root_port=23230`, `v_rq=0x0` (dinâmico via `__per_cpu_offset[0]`).
+
+O alvo `4200x-16.1.4.1227` é **oculto/experimental/não oficial**, com `ghostlock_version:3`, `root_method:dev-portal-dcl-ghostlock`, `parsejson_uaf:patched`, `verified:[]`, `superroot.verified:[]`, `lock_optional:false`; o gate estrito o rejeita (`unvalidated_target`) e o root só roda com **opt-in explícito** (checkbox + confirmação no Studio ou `--allow-unvalidated-root --confirm-unvalidated` no CLI), nunca por test ZIP/ParseJSON UAF (corrigido no 16.1; app e Studio bloqueiam essa rota e direcionam ao Portal dev DCL).
+
+- **Helper `root_orch3_v3`** (`exploit/roku161/root_orch3_v3.c`, `tools/roku161_root_orch3_v3.arm`, MD5 `8ed757c92e6ce150fd512377deeb2738`): estático ARMv7 musl, executa do uid 33 via DCL, valida `kernel`/`/etc/build-info` esperados antes de tocar no kernel, usa o primitivo **GhostLock v3 plist** (`GHOST3 ghost3`), lê `__per_cpu_offset[0]` via `uname/uts_ns`, acha a task (`comm gagent`), grava `real_cred/cred=init_cred` e `task->fs=init_fs`, restaura `uts_ns`, sobe root shell **TCP 23230**, aceita `post_script` opcional (persistência), grava `/tmp/appx/wmem_orig` e `/tmp/appx/v3_state` para o `srpatch` v3 e **não tem callback/IP de PC** (logs em stderr/`/pkgs/out`). Args: 19 posicionais (`plist_iov plist_addr_off plist_namelen init_nsproxy init_cred init_fs init_uts_ns v_rq|0 runqueues pcpu_read rq_curr_off init_task task_fs task_real_cred task_cred task_comm_off root_port expected_kernel expected_build`) + `post_script` opcional.
+- **Superroot v3 seguro**: o `srpatch` v3 **não usa zero literal no plist** (prev=0 faultaria); recalcula `task->gr_chrooted` via `clone(CLONE_FS)+unshare(CLONE_FS)`, aponta `tcp_wmem.data` ao alvo via GhostLock v3 (escrita de ponteiro não-zero), grava `0` via `/proc/sys/net/ipv4/tcp_wmem`, restaura `tcp_wmem.data` para `tcp_wmem_orig` e os 3 ints originais, e repara os side-effects das leituras (`pcpu_last_unit_cpu`, `rq->nr_uninterruptible`). O fluxo automático `runRoku161Superroot` aplica os 11 flags via `srpatch step <flag> --no-prim` + probes reais + rollback; `grsec_lock` permanece 1.
+- **Handoff/persistência**: o mesmo `runRoku161ManagerHandoff`/`runRoku161Persistence` funcionam para v3 (bundle com `root_orch3_v3` renomeado para `appx/root_orch3`, `root_orch3.args` de 19 args, `target.env` v3 com plist/tcp_wmem_orig, `MODE=portal161`); `root_persist.sh`/`root_persist_tv.sh`/`root_persist_boot.sh` escolhem helper/args v2 ou v3 por `ghostlock_version` e o boot uid 501 executa `root_orch3` (v3) → `rootpersist_after.sh`/`srpatch` v3 → `handoff.sh`, mantendo o caminho ParseJSON UAF pré-16.1 via `gx_bind_soft`. **Nada disso foi validado em hardware 4200X**: o primitivo plist/zero-write v3 só foi validado em QEMU vanilla 3.0.82 (issue #11); root, superroot, handoff e persistência no 4200X real permanecem **não validados** e o gate fica fail-closed sem opt-in.
+
+
 O **Portal dev DCL** não é mais uma opção “só 16.1”: o Studio reconhece a versão pelo ECP/device-info (`softwareVersion`/`osVersion`, build e metadata `parsejson_uaf`) e roteia automaticamente:
 
 - **Roku OS 16.1+** (`16.1`, `16.1.4`, builds futuras): o ParseJSON UAF está corrigido; o Studio **seleciona automaticamente** a aba **Instalar → Portal dev DCL (experimental)**, marca a aba ParseJSON UAF como **indisponível/corrigida** (não oferecida como root) e explica o motivo. Em qualquer Roku 16.1+ com **dev mode + senha do portal + mesma LAN**, o botão **Provar portal DCL / uid33 (genérico, sem root)** executa comandos fixos de diagnóstico (`busybox id`, `pwd`, `uname -a`, `ls -la /incoming`, `cat /etc/build-info`) via portal DCL e confirma a execução como **uid 33**, sem subir helper/offset de GhostLock.
@@ -82,6 +98,41 @@ O `libBrightScript.so` 16.1.4 tem MD5 `6f8aca87288e782baff016249da6740b` (base `
 - O build completo `AEH.14E01227A` distingue 16.1.4 de `AEH.04E00853A` (16.0.4); o gate exige modelo (`3930BR`/`3930X` + `EXPRESS`), build completa, OS 16.1.4/1227 e kernel `4.9.185-grsec` pós-root.
 - O alvo é oculto/experimental/fora do catálogo normal (`build.mjs` e landing filtram `experimental`; `hidden`/`unofficial` também ficam fora de listagens de catálogo), mas continua em `kernels.json`/app/Studio para metadata pós-root e validação.
 
+
+### Alvo `4200x-16.1.4.1227` (Roku 3 4200X, GhostLock v3 — derivado, NÃO validado)
+
+```json
+{
+  "id": "4200x-16.1.4.1227",
+  "ghostlock_version": 3,
+  "plist_iov": 7,
+  "plist_addr_off": 8,
+  "plist_namelen": 32,
+  "root_method": "dev-portal-dcl-ghostlock",
+  "parsejson_uaf": "patched",
+  "experimental": true,
+  "hidden": true,
+  "unofficial": true,
+  "model_ids": ["4200X"],
+  "os": "16.1.4.1227",
+  "build": "04H.14E01227A",
+  "build_suffix": "14E01227A",
+  "kernel": "3.0.82-grsec",
+  "verified": [],
+  "root_chain": {
+    "impl": "root_orch3_v3",
+    "helper": "roku161_root_orch3_v3.arm",
+    "helper_md5": "8ed757c92e6ce150fd512377deeb2738",
+    "init_uts_ns": "0xc04ffcac",
+    "task_comm_offset": "0x1f0",
+    "v_rq": "0x0",
+    "root_port": 23230
+  }
+}
+```
+
+`superroot.verified`/`verified` são vazios de propósito; `validateDerivedTarget`/`validatePortalRootTarget` aceitam o schema v3, mas o gate estrito (`matchRoku161Device`) recusa `unvalidated_target` até validação em TV. O Studio/CLI expõem o alvo como candidato com opt-in; a derivação pelo firmware oficial `04H.14E01227A` reproduz exatamente os 18 offsets, plist e superroot e retorna `compareWithKnown.exact_match=true` contra este alvo (diferente do `4200x-16.0.4.853`, cujo kernel é outro).
+
 ## 5. Studio, CLI e app
 
 - **Núcleo compartilhado:** `studio/www/core/portal_dcl.js` (puro JS; roda no Electron, Android WebView e testes Node) + roteamento puro em `core/method_routing.js`. Implementa Digest com cache de challenge, multipart, ZIP DCL próprio, sufixo validado, `InstallLib_`/`Convert to squash` com retries, `GET /pkgs/out`, **sonda genérica uid 33** (`runPortalDclProbe`, comandos fixos whitelisted, sem helper/root), verificação do helper MD5, gate de alvo/build/modelo/kernel genérico por alvo (`matchRoku161Device`/`evaluatePortalRouting`), `root_orch3`, verificação `uid=0`/kernel pelo shell root 23230, superroot automático, handoff automático manager 8090/SSH 22, persistência NVRAM automática e cleanup.
@@ -90,14 +141,14 @@ O `libBrightScript.so` 16.1.4 tem MD5 `6f8aca87288e782baff016249da6740b` (base `
   - `ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <ip> --dry-run` (só lê ECP, mostra roteamento/alvo, não envia nada);
   - `node tools/roku161_portal.mjs --host <ip> --dry-run --derive [--emit-target /tmp/derived.json]` (baixa firmware oficial pelo build-number, analisa e deriva; não envia nada à TV);
   - `... --derive --firmware-file update.roku` (fallback local, mesmo parser);
-  - `... --derive --allow-unvalidated-root --confirm-unvalidated --no-handoff` (opt-in explícito de root em alvo derivado não validado; fail closed se faltar campo);
+  - `... --derive --allow-unvalidated-root --confirm-unvalidated --no-handoff` (opt-in explícito de root em alvo derivado não validado; fail closed se faltar campo); o mesmo opt-in vale para o alvo oculto não validado `4200x-16.1.4.1227` (helper v3; `--helper-v3` opcional), sempre bloqueado sem confirmação;
   - `ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <ip>` (cadeia completa automática: root → superroot via `srpatch step <flag> --no-prim` + probes → handoff manager/SSH → root persistente NVRAM/`SharedObjectNumPages`; use `--no-superroot`, `--no-handoff`, `--no-persist` para pular etapas; `--persist-disable`/`--persist-purge` para remover);
   - `ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <ip> --probe` (sonda genérica uid 33, sem GhostLock/root, em qualquer Roku com dev portal);
   - `ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <ip> --no-handoff` (root shell 23230 apenas; exige o alvo validado 16.1.4.1227);
   - `ROKU_PORTAL_PASSWORD=... node tools/roku161_portal.mjs --host <ip> --no-superroot --no-handoff --no-persist` (somente root shell 23230, sessão mínima).
 - **App Roku:** detecta o alvo 16.1 validado (`parsejson_uaf=patched`/`root_method=dev-portal-dcl-ghostlock`) por modelo+build completa em `bin/kernels.json` **e também qualquer Roku OS 16.1+** (`isOs161Plus`) para bloquear o caminho ParseJSON/GhostLock antigo (`isV2GhostlockTarget` retorna falso) e mostrar orientação genérica para usar o Studio (Portal dev DCL / sonda uid 33; root automatizado só com alvo validado); mantém manager/status pós-root (8090) e metadata em `data/targets/3930br-16.1.4.1227.{env,json}`. O app não embute senha do portal.
 - **Núcleo de firmware:** `studio/www/core/firmware.js` (`normalizeBuildNumber`, `firmwareUrlForBuild`, `resolveHostDoh`, `downloadOfficialFirmware`, `analyzeFirmwareBytes`, `derivePortalTargetFromAnalysis`, `portalTargetReadiness`).
-- **Assets:** `exploit/roku161/{ghost_write.c,root_orch3.c,handoff.sh}`, `tools/roku161_root_orch3.arm` (ELF32 ARM estático, MD5 em `root_chain.helper_md5`), `tools/build_roku161.py` (verifica/sincroniza/permite recompilar com musl), `studio/www/resources/{roku161_root_orch3.arm,roku161_handoff.sh}`.
+- **Assets:** `exploit/roku161/{ghost_write.c,root_orch3.c,root_orch3_v3.c,handoff.sh}`, `tools/roku161_root_orch3.arm` (v2, MD5 em `root_chain.helper_md5`) e `tools/roku161_root_orch3_v3.arm` (v3, MD5 em `root_chain.helper_md5`), `tools/build_roku161.py` (verifica/sincroniza/recompila ambos com musl), `studio/www/resources/{roku161_root_orch3.arm,roku161_root_orch3_v3.arm,roku161_handoff.sh}`.
 
 ## 6. Atribuição e créditos
 

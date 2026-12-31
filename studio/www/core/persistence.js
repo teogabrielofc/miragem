@@ -2,7 +2,7 @@
 // (nao por modelo), validacao estrita de target derivado e acoes via manager/TV.
 import { unzipSync } from 'fflate';
 import { asBytes, base64ToBytes, bytesToBase64, utf8Decode, utf8Encode } from './bytes.js';
-import { parseTargetEnv, PAYLOAD_OFFSET_KEYS, PAYLOAD_V2_OFFSET_KEYS, validateDerivedTarget, targetEnvFromTarget } from './payload.js';
+import { parseTargetEnv, PAYLOAD_OFFSET_KEYS, PAYLOAD_V2_OFFSET_KEYS, PAYLOAD_V3_OFFSET_KEYS, validateDerivedTarget, targetEnvFromTarget } from './payload.js';
 import { isLegacyH536xIdentity, targetGhostlockVersion, modelTokens, deviceModelIds, targetModelIds, modelMatchesTarget, h536xModelMetadataOk } from './kernels.js';
 import { getPersistence, managerTweaksRun } from './manager.js';
 
@@ -79,6 +79,16 @@ export function validateTargetEnvForDevice(envText, { kernel = '', buildInfo = '
   if (envStampShift === '0' && envStampMode !== 'classic') errors.push('stamp_shift=0 exige stamp_mode=classic');
   if (envStampShift === '0' && envStampIov === '1') errors.push('stamp_shift=0 incompativel com stamp_iov');
   if ((legacy || glv === 1) && envStampShift && envStampShift !== '4') errors.push('stamp_shift!=4 proibido no legacy 15.0.4');
+  if (glv === 3) {
+    if (env.stamp_mode || env.dance_mode || env.stamp_iov || env.stamp_shift) errors.push('GhostLock v3 nao aceita stamp_mode/dance_mode/stamp_iov/stamp_shift');
+    if (env.offsets?.ghost_buf || env.offsets?.panic_on_oops) errors.push('GhostLock v3 nao aceita ghost_buf/panic_on_oops');
+    for (const k of ['plist_iov', 'plist_addr_off', 'plist_namelen']) if (!/^\d+$/.test(String(env[k] ?? ''))) missing.push(k);
+    const pi = Number(env.plist_iov), pa = Number(env.plist_addr_off), pn = Number(env.plist_namelen);
+    if (/^\d+$/.test(String(env.plist_iov ?? '')) && /^\d+$/.test(String(env.plist_addr_off ?? '')) && /^\d+$/.test(String(env.plist_namelen ?? '')) &&
+        (pi < 0 || pi > 8 || pa < 8 || pa > 16 || pn < (0x10 - pa) + 4 || pa + pn > 0x28 || 0x0c - pa < 0)) {
+      errors.push('layout plist v3 invalido (iov 0..8, addr_off 8..16, namelen sem tocar task/lock)');
+    }
+  }
   if (!glv) missing.push('ghostlock_version');
   if (legacy) {
     if (glv && glv !== 1) errors.push('GhostLock v2 proibido no alvo legacy 15.0.4.5537');
@@ -89,8 +99,10 @@ export function validateTargetEnvForDevice(envText, { kernel = '', buildInfo = '
     errors.push('GhostLock v1 e somente o legacy H536X 15.0.4.5537');
   } else if (glv === 2) {
     for (const k of PAYLOAD_V2_OFFSET_KEYS) if (!hx(env.offsets?.[k])) missing.push(`offsets.${k}`);
+  } else if (glv === 3) {
+    for (const k of PAYLOAD_V3_OFFSET_KEYS) if (!hx(env.offsets?.[k])) missing.push(`offsets.${k}`);
   }
-  const reqKeys = glv === 1 ? PAYLOAD_OFFSET_KEYS : [...PAYLOAD_OFFSET_KEYS, ...PAYLOAD_V2_OFFSET_KEYS];
+  const reqKeys = glv === 1 ? PAYLOAD_OFFSET_KEYS : (glv === 3 ? PAYLOAD_V3_OFFSET_KEYS : [...PAYLOAD_OFFSET_KEYS, ...PAYLOAD_V2_OFFSET_KEYS]);
   for (const k of reqKeys) if (!hx(env.offsets?.[k])) missing.push(`offsets.${k}`);
   if (!hx(env.grsec_block)) missing.push('superroot.grsec_block');
   if (!hx(env.grsec_lock)) missing.push('superroot.grsec_lock');
@@ -102,11 +114,17 @@ export function validateTargetEnvForDevice(envText, { kernel = '', buildInfo = '
     if (!(po >= 0x40000000)) errors.push('page_offset invalido');
     if (!(ts > 0 && ts <= po)) errors.push('task_size invalido');
     if (!(th >= 0x1000 && th <= 0x10000 && (th & (th - 1)) === 0)) errors.push('thread_size invalido');
-    for (const k of ['_stext', 'init_cred', 'tcp_wmem_data', '__per_cpu_offset', 'runqueues', 'rb_erase', 'current_chrooted']) {
+    const addrKeys = glv === 3
+      ? ['_stext', 'init_cred', 'tcp_wmem_data', 'tcp_wmem_orig', '__per_cpu_offset', 'runqueues', 'init_task', 'init_fs', 'init_nsproxy']
+      : ['_stext', 'init_cred', 'tcp_wmem_data', '__per_cpu_offset', 'runqueues', 'rb_erase', 'current_chrooted'];
+    for (const k of addrKeys) {
       const v = num(env.offsets[k]);
       if (!(v >= po && v < 0xfff00000)) errors.push(`${k} fora da faixa de kernel`);
     }
-    for (const k of ['rq_curr', 'rq_idle', 'task_fs', 'task_nsproxy', 'task_real_cred', 'task_cred', 'fs_root', 'mnt_namespace_root']) {
+    const smallKeys = glv === 3
+      ? ['rq_curr', 'rq_idle', 'task_fs', 'task_nsproxy', 'task_real_cred', 'task_cred']
+      : ['rq_curr', 'rq_idle', 'task_fs', 'task_nsproxy', 'task_real_cred', 'task_cred', 'fs_root', 'mnt_namespace_root'];
+    for (const k of smallKeys) {
       const v = num(env.offsets[k]);
       if (!(v > 0 && v < 0x2000)) errors.push(`${k} fora da faixa de struct`);
     }
@@ -125,6 +143,9 @@ export function validateTargetEnvForDevice(envText, { kernel = '', buildInfo = '
         if (!(v >= po && v < 0xfff00000)) errors.push(`${k} fora da faixa de kernel`);
         if (k === 'ghost_buf' && v !== null && (v & 3)) errors.push('ghost_buf desalinhado');
       }
+    } else if (glv === 3) {
+      const wm = num(env.offsets.tcp_wmem_orig);
+      if (wm !== null && (wm & 3)) errors.push('tcp_wmem_orig desalinhado');
     }
   }
   const all = [...new Set([...missing, ...errors])];

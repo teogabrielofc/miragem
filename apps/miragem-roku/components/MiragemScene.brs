@@ -3529,6 +3529,9 @@ function newInstallerState() as Object
         waitTicks: 0,
         timeoutTicks: 0,
         quietTicks: 0,
+        gxSeen: "",
+        afterSeen: "",
+        directLogs: false,
         fallbackMsg: "",
         kernelText: "",
         deviceInfo: "",
@@ -5277,6 +5280,11 @@ function targetEnvText(kt as Object) as String
     lines.Push("format=1")
     lines.Push("id=" + getStr(kt, "id"))
     lines.Push("ghostlock_version=" + Str(ver).Trim())
+    if ver = 3 then
+        lines.Push("plist_iov=" + Str(getInt(kt, "plist_iov")).Trim())
+        lines.Push("plist_addr_off=" + Str(getInt(kt, "plist_addr_off")).Trim())
+        lines.Push("plist_namelen=" + Str(getInt(kt, "plist_namelen")).Trim())
+    end if
     if ver = 2 then
         sm = getStr(kt, "stamp_mode")
         if sm = "" then sm = "v2"
@@ -5290,7 +5298,7 @@ function targetEnvText(kt as Object) as String
         if kt.DoesExist("stamp_shift") then
             lines.Push("stamp_shift=" + Str(kt["stamp_shift"]).Trim())
         end if
-    else
+    else if ver = 1 then
         dm = LCase(TrimStr(getStr(kt, "dance_mode")))
         if dm <> "" and dm <> "inline" then return ""
     end if
@@ -5317,6 +5325,9 @@ function targetEnvText(kt as Object) as String
     lines.Push("grsec_lock=" + fieldStr(sr, "grsec_lock"))
     keys = ["_stext", "init_cred", "tcp_wmem_data", "__per_cpu_offset", "runqueues", "rq_curr", "rq_idle", "task_fs", "task_nsproxy", "task_real_cred", "task_cred", "fs_root", "mnt_namespace_root", "rb_erase", "current_chrooted", "page_offset", "task_size", "thread_size"]
     if ver = 2 then keys.Push("ghost_buf"): keys.Push("init_task"): keys.Push("init_fs"): keys.Push("init_nsproxy"): keys.Push("panic_on_oops")
+    if ver = 3 then
+        keys = ["_stext", "init_cred", "tcp_wmem_data", "tcp_wmem_orig", "__per_cpu_offset", "runqueues", "rq_curr", "rq_idle", "task_fs", "task_nsproxy", "task_real_cred", "task_cred", "init_task", "init_fs", "init_nsproxy", "page_offset", "task_size", "thread_size"]
+    end if
     for each k in keys
         v = fieldStr(offs, k)
         if v <> "" then lines.Push(k + "=" + v)
@@ -5400,6 +5411,43 @@ function v2OffsetsPresent(kt as Object) as Boolean
     return true
 end function
 
+function v3OffsetsPresent(kt as Object) as Boolean
+    if kt = invalid then return false
+    offs = kt["offsets"]
+    if offs = invalid then return false
+    keys = ["_stext", "init_cred", "tcp_wmem_data", "tcp_wmem_orig", "__per_cpu_offset", "runqueues", "rq_curr", "rq_idle", "task_fs", "task_nsproxy", "task_real_cred", "task_cred", "init_task", "init_fs", "init_nsproxy", "page_offset", "task_size", "thread_size"]
+    for each k in keys
+        v = fieldStr(offs, k)
+        if v = "" or Instr(1, UCase(v), "TODO") > 0 then return false
+        if Left(LCase(v), 2) <> "0x" or Len(v) < 5 then return false
+    end for
+    return true
+end function
+
+function isV3GhostlockTarget(kt as Object) as Boolean
+    if kt = invalid then return false
+    if isLegacyH536xIdentity(kt) then return false
+    if getInt(kt, "ghostlock_version") <> 3 then return false
+    if targetModelTokens(kt).Count() = 0 then return false
+    if not v3OffsetsPresent(kt) then return false
+    if not kt.DoesExist("plist_iov") or not kt.DoesExist("plist_addr_off") or not kt.DoesExist("plist_namelen") then return false
+    offs = kt["offsets"]
+    if offs <> invalid then
+        if fieldStr(offs, "ghost_buf") <> "" or fieldStr(offs, "panic_on_oops") <> "" then return false
+    end if
+    if kt.DoesExist("stamp_mode") or kt.DoesExist("dance_mode") or kt.DoesExist("stamp_iov") or kt.DoesExist("stamp_shift") then return false
+    pi = getInt(kt, "plist_iov")
+    pa = getInt(kt, "plist_addr_off")
+    pn = getInt(kt, "plist_namelen")
+    minLen = (16 - pa) + 4
+    if pi < 0 or pi > 8 then return false
+    if pa < 8 or pa > 16 then return false
+    if pn < minLen then return false
+    if pa + pn > 40 then return false
+    if 12 - pa < 0 then return false
+    return true
+end function
+
 function isLegacyH536xTarget(kt as Object) as Boolean
     if not isLegacyH536xIdentity(kt) then return false
     if getInt(kt, "ghostlock_version") <> 1 then return false
@@ -5434,6 +5482,7 @@ function targetGhostlockOk(kt as Object) as Boolean
     ver = getInt(kt, "ghostlock_version")
     if ver = 1 then return isLegacyH536xTarget(kt)
     if ver = 2 then return isV2GhostlockTarget(kt)
+    if ver = 3 then return isV3GhostlockTarget(kt)
     return false
 end function
 
@@ -5841,6 +5890,7 @@ sub startParseJsonInstall()
         return
     end if
     m.installer.kernelTarget = kt
+    m.installer.directLogs = (getInt(kt, "ghostlock_version") = 3)
     if not targetGhostlockOk(kt) then
         instLogLine("Alvo com metadados GhostLock invalidos: " + getStr(kt, "id"))
         startFallback("metadados GhostLock invalidos/ausentes; GhostLock NAO executado.")
@@ -5894,11 +5944,12 @@ sub startParseJsonInstall()
     applySysGot()
     runValCmd(gcmd)
     restoreGot(true)
-    ' AEH 16.0.4 (stamp_shift=0): o GhostLock staged roda ~25-35s e e' sensivel
-    ' a forks/execs concorrentes do app (poll via Val/system a cada 0.8s
-    ' perturbava o timing e causava reboot). Mantem uma janela quieta antes
-    ' de voltar a ler after.log; os demais alvos mantem o poll original.
-    if kt <> invalid and kt.DoesExist("stamp_shift") and getInt(kt, "stamp_shift") = 0 then
+    ' AEH 16.0.4 (stamp_shift=0) e GhostLock v3 plist (Linux 3.0): o GhostLock
+    ' roda ~20-35s e e' sensivel a forks/execs concorrentes do app (poll via
+    ' Val/system a cada 0.8s perturbava o timing e causava reboot). Mantem uma
+    ' janela quieta antes de voltar a ler after.log; os demais alvos mantem o
+    ' poll original.
+    if kt <> invalid and (getInt(kt, "ghostlock_version") = 3 or (kt.DoesExist("stamp_shift") and getInt(kt, "stamp_shift") = 0)) then
         m.installer.quietTicks = 100
     end if
     instLogLine("GhostLock lancado; aguardando rootagent + after_root.sh...")
@@ -5909,25 +5960,96 @@ sub startParseJsonInstall()
     updateFocusVisual()
 end sub
 
+sub installerProgressLines(txt as String, prefix as String)
+    if txt = invalid or txt = "" then return
+    rest = txt
+    while Len(rest) > 0
+        p = Instr(1, rest, Chr(10))
+        if p = 0 then
+            line = rest
+            rest = ""
+        else
+            line = Left(rest, p - 1)
+            rest = Mid(rest, p + 1)
+        end if
+        line = TrimStr(line)
+        if line <> "" then
+            print "MIRAGEM: " + prefix + line
+            instLogLine(prefix + line)
+        end if
+    end while
+end sub
+
+sub installerReadProgress()
+    gx = ReadAsciiFile("tmp:/gx.log")
+    if gx = invalid then gx = ""
+    prev = m.installer.gxSeen
+    if prev = invalid then prev = ""
+    if gx <> prev then
+        add = gx
+        if Len(gx) > Len(prev) and Left(gx, Len(prev)) = prev then add = Mid(gx, Len(prev) + 1)
+        m.installer.gxSeen = gx
+        installerProgressLines(add, "GX: ")
+    end if
+    af = ReadAsciiFile("tmp:/after.log")
+    if af = invalid then af = ""
+    prev = m.installer.afterSeen
+    if prev = invalid then prev = ""
+    if af <> prev then
+        add = af
+        if Len(af) > Len(prev) and Left(af, Len(prev)) = prev then add = Mid(af, Len(prev) + 1)
+        m.installer.afterSeen = af
+        installerProgressLines(add, "AFTER: ")
+    end if
+end sub
+
 sub installerWaitTick()
     if m.installer.quietTicks > 0 then
         m.installer.quietTicks = m.installer.quietTicks - 1
+        if m.installer.directLogs then installerReadProgress()
         return
     end if
     m.installer.waitTicks = m.installer.waitTicks + 1
     if m.installer.waitTicks < 2 then return
     m.installer.waitTicks = 0
     m.installer.timeoutTicks = m.installer.timeoutTicks + 1
-    if m.installer.fakeV <> invalid then
-        pcmd = pollAfterRootCmd()
-        applySysGot()
-        runValCmd(pcmd)
-        restoreGot(true)
+    if m.installer.directLogs then
+        installerReadProgress()
+    else
+        if m.installer.fakeV <> invalid then
+            pcmd = pollAfterRootCmd()
+            applySysGot()
+            runValCmd(pcmd)
+            restoreGot(true)
+        end if
     end if
     txt = ReadAsciiFile("tmp:/after.log")
     if txt = invalid then txt = ""
-    m.installer.kernelText = txt
-    m.installer.logText = tailText(txt, 2500)
+    gx = ReadAsciiFile("tmp:/gx.log")
+    if gx = invalid then gx = ""
+    if m.installer.directLogs then
+        if txt = "" and (Instr(1, gx, "FAIL STEP") > 0 or Instr(1, gx, "V3 FAIL") > 0) then
+            print "MIRAGEM: gx_bind_soft v3 abortou; GOT restaurada"
+            restoreGot(false)
+            m.installer.stage = "error"
+            m.installer.logText = tailText(gx, 2500)
+            lb = m.top.findNode("instLog")
+            if lb <> invalid then lb.text = m.installer.logText
+            renderInstallerView()
+            updateFocusVisual()
+            return
+        end if
+        show = gx
+        if txt <> "" then
+            if show <> "" then show = show + Chr(10) + "--- after_root ---" + Chr(10)
+            show = show + txt
+        end if
+        m.installer.kernelText = txt
+        m.installer.logText = tailText(show, 2500)
+    else
+        m.installer.kernelText = txt
+        m.installer.logText = tailText(txt, 2500)
+    end if
     lb = m.top.findNode("instLog")
     if lb <> invalid then lb.text = m.installer.logText
     if Instr(1, txt, "SUPERROOT FAIL") > 0 then
@@ -5966,8 +6088,6 @@ sub renderInstallerView()
     m.top.findNode("instLogBg").visible = true
     m.rows = []
     st = m.installer.stage
-    info = getDeviceInfo()
-    tgt = findParseJsonTarget(info)
     if st = "checking" then
         setViewHeader("MIRAGEM", "Verificando root...", "Consultando o gerenciador local (8090)")
         m.rows.Push(mkRow("Verificando se a TV ja tem root", "GET http://127.0.0.1:8090/api/status", "", "", invalid, "0x4B3A55FF"))
@@ -5975,6 +6095,8 @@ sub renderInstallerView()
         instLogLine("Verificando root/manager em 127.0.0.1:8090...")
         m.top.findNode("footer").text = "Miragem " + m.appVersion + " · verificando estado de root"
     else if st = "menu" then
+        info = getDeviceInfo()
+        tgt = findParseJsonTarget(info)
         setViewHeader("MIRAGEM · INSTALADOR", "Instalar root nesta TV", "TV sem root: escolha o metodo de instalacao")
         p161Menu = findPatchedParseJsonTarget(info)
         if p161Menu <> invalid then
@@ -6047,6 +6169,7 @@ sub renderInstallerView()
         m.rows.Push(mkRow("Voltar aos metodos", "ParseJSON UAF / guia Ginga", "Voltar", "inst_menu", invalid, "0x4B3A55FF"))
         m.top.findNode("footer").text = "Fallback uid501 2223 · sem GhostLock · colete kernel/update.roku e portar em docs/PORTING.md"
     else if st = "unsupported" then
+        info = getDeviceInfo()
         setViewHeader("MIRAGEM · INSTALADOR", "ParseJSON UAF bloqueado", "Sem alvo compativel (tabela + discovery high3)")
         m.rows.Push(mkRow("Usar metodo Ginga", "instalador existente (Ginga/DTV Play + PC)", "Ver guia", "inst_show_ginga", invalid, "0x4B3A55FF"))
         m.rows.Push(mkRow("Voltar aos metodos", "ParseJSON UAF / Ginga", "Voltar", "inst_menu", invalid, "0x4B3A55FF"))

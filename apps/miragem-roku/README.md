@@ -364,3 +364,6 @@ Defaults em `config.json`: manager `http://127.0.0.1:8090` (funciona em
 qualquer TV com o `miragemd` local; evita IP fixo), loja
 `https://raw.githubusercontent.com/teogabrielofc/miragem-apps/main/index.json`,
 `lang=auto`, `launchId=dev`.
+
+
+> **Roku 3 4200X / Roku OS 16.1.4 (`04H.14E01227A`) — experimental v3, NÃO validado:** o app também reconhece o alvo oculto `4200x-16.1.4.1227` (`ghostlock_version:3`, kernel `3.0.82-grsec`) em `bin/kernels.json`/`data/targets/` e continua bloqueando o caminho ParseJSON/test-ZIP (UAF corrigido no 16.1), orientando a usar o **Miragem Studio → Instalar → Portal dev DCL (experimental)**. O root v3 (`root_orch3_v3`, plist + superroot via `srpatch` `tcp_wmem`/`gr_chrooted`) é executado somente pelo Studio/CLI com **opt-in explícito de alvo não validado** (`verified:[]`); o app não executa GhostLock nem contém senha do portal.

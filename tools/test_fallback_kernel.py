@@ -235,7 +235,7 @@ def test_ghostlock_split_contract():
     root = _repo_root()
     kj = _load_known()
     assert kj.get("default_target") == "h536x-15.3.4.2402"
-    assert [t["id"] for t in kj["targets"]] == ["h536x-15.0.4.5537", "h536x-15.3.4.2402", "3940x2-16.0.4.853", "3930br-16.0.4.853", "4850x-16.0.4.853", "3941x-16.0.4.853", "3930br-16.1.4.1227"]
+    assert [t["id"] for t in kj["targets"]] == ["h536x-15.0.4.5537", "h536x-15.3.4.2402", "3940x2-16.0.4.853", "3930br-16.0.4.853", "4850x-16.0.4.853", "3941x-16.0.4.853", "3930br-16.1.4.1227", "4200x-16.0.4.853", "4200x-16.1.4.1227"]
     leg = next(t for t in kj["targets"] if t["id"] == "h536x-15.0.4.5537")
     v2 = next(t for t in kj["targets"] if t["id"] == "h536x-15.3.4.2402")
     t3940 = next(t for t in kj["targets"] if t["id"] == "3940x2-16.0.4.853")
@@ -272,6 +272,22 @@ def test_ghostlock_split_contract():
     assert t3941.get("stamp_mode") == "classic" and t3941.get("dance_mode") == "helper"
     assert t3941.get("model_ids") == ["3941X"] and t3941.get("model_numbers") == ["3941X"]
     assert t3941.get("model_names") == ["ROKU EXPRESS 4K+"] and t3941.get("hw_models") == []
+    t4200 = next(t for t in kj["targets"] if t["id"] == "4200x-16.0.4.853")
+    assert t4200["ghostlock_version"] == 3 and t4200.get("experimental") is True
+    assert t4200["plist_iov"] == 7 and t4200["plist_addr_off"] == 8 and t4200["plist_namelen"] == 32
+    assert t4200["model_ids"] == ["4200X"] and t4200["model_numbers"] == [] and t4200["model_names"] == []
+    assert t4200["hw_models"] == [] and t4200["os"] == "16.0.4.853"
+    assert t4200["build"] == "04H.04E00853A" and t4200["build_suffix"] == "04E00853A"
+    assert t4200["kernel"] == "3.0.82-grsec" and t4200["arch"] == "armv7"
+    assert t4200.get("verified") == [] and t4200["superroot"].get("verified") == []
+    assert t4200["superroot"].get("lock_optional") is False
+    assert t4200["offsets"]["tcp_wmem_orig"] == "0xc04f3f30"
+    assert t4200["offsets"]["init_task"] == "0xc04f4fb8" and t4200["offsets"]["init_fs"] == "0xc050b1c0"
+    assert t4200["offsets"]["init_nsproxy"] == "0xc0508e98"
+    assert len(t4200["offsets"]) == 18 and all(str(v).startswith("0x") for v in t4200["offsets"].values())
+    assert t4200["superroot"]["grsec_block"] == "0xc05b64e8" and t4200["superroot"]["grsec_lock"] == "0xc05b6568"
+    assert t4200["superroot"]["flags"]["grsec_lock"] == "0x80"
+    assert len(t4200["superroot"]["apply"]) == 11 and len(t4200["superroot"]["left_enabled"]) == 5
     assert t3941.get("kernel") == "4.9.185-grsec" and t3941.get("build") == "CRH.04E00853A"
     assert t3941.get("build_suffix") == "04E00853A" and t3941.get("os") == "16.0.4.853"
     assert "THUMB2" in t3941.get("kimage", "") and "0xc02081c0" in t3941.get("kimage", "")
@@ -429,6 +445,16 @@ def test_ghostlock_split_contract():
     assert "\nflag.grsec_lock=0x5c\n" in env_3941
     for k in v2keys:
         assert ("\n%s=" % k) in env_3941
+    env_4200 = open(os.path.join(app, "data", "targets", "4200x-16.0.4.853.env"), encoding="utf-8").read()
+    assert "\nid=4200x-16.0.4.853\n" in env_4200 and "\nghostlock_version=3\n" in env_4200
+    assert "\nplist_iov=7\n" in env_4200 and "\nplist_addr_off=8\n" in env_4200 and "\nplist_namelen=32\n" in env_4200
+    assert "\nstamp_mode=" not in env_4200 and "\ndance_mode=" not in env_4200
+    assert "\nmodel_ids=4200X\n" in env_4200 and "\nmodel_numbers=\n" in env_4200 and "\nmodel_names=\n" in env_4200
+    assert "\ntcp_wmem_data=0xc0522328\n" in env_4200 and "\ntcp_wmem_orig=0xc04f3f30\n" in env_4200
+    assert "\ninit_task=0xc04f4fb8\n" in env_4200 and "\ninit_fs=0xc050b1c0\n" in env_4200 and "\ninit_nsproxy=0xc0508e98\n" in env_4200
+    assert "\ngrsec_block=0xc05b64e8\n" in env_4200 and "\ngrsec_lock=0xc05b6568\n" in env_4200
+    assert "\nflag.grsec_lock=0x80\n" in env_4200
+    assert "\nghost_buf=" not in env_4200 and "\npanic_on_oops=" not in env_4200
     # hashes legacy 1.2.0 preservados (app e tools)
     import hashlib
     for rel, exp in (("apps/miragem-roku/bin/legacy_h536x/gx_bind_soft", "99f5bbc5174afe917fd04425ad389003"),
@@ -456,8 +482,9 @@ int main(int argc, char **argv){
     tcfg_defaults(&c);
     if(argc < 2) return 2;
     int ok = tcfg_load_file(&c, argv[1]);
-    printf("valid=%d ver=%d use_v2=%d legacy=%d stamp_classic=%d stamp_iov=%d stamp_shift=%d dance=%d err=%s\n",
-           c.valid, c.ghostlock_version, c.use_v2, c.legacy, c.stamp_classic, c.stamp_iov, c.stamp_shift, c.dance_mode, c.error);
+    printf("valid=%d ver=%d use_v2=%d use_v3=%d legacy=%d stamp_classic=%d stamp_iov=%d stamp_shift=%d dance=%d plist=%d/%d/%d err=%s\n",
+           c.valid, c.ghostlock_version, c.use_v2, c.use_v3, c.legacy, c.stamp_classic, c.stamp_iov, c.stamp_shift, c.dance_mode,
+           c.plist_iov, c.plist_addr_off, c.plist_namelen, c.error);
     return (ok && c.valid) ? 0 : 1;
 }
 """
@@ -472,8 +499,29 @@ int main(int argc, char **argv){
         t3930aeh = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "3930br-16.0.4.853.env"), encoding="utf-8").read()
         t4850 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "4850x-16.0.4.853.env"), encoding="utf-8").read()
         t3941 = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "3941x-16.0.4.853.env"), encoding="utf-8").read()
+        # fixture sintetica GhostLock v3 (plist 3.0): offsets derivados do kernel
+        # 4200X/3.0.82-grsec (nao validados em dispositivo); exercita so' o parser C.
+        v3_real = open(os.path.join(root, "apps", "miragem-roku", "data", "targets", "4200x-16.0.4.853.env"), encoding="utf-8").read()
+        v3 = "\n".join([
+            "format=1", "id=4200x-16.0.4.853", "ghostlock_version=3",
+            "plist_iov=7", "plist_addr_off=8", "plist_namelen=32",
+            "model=Roku 3 4200X (Austin) [DERIVADO/NAO VALIDADO]", "model_ids=4200X", "model_numbers=",
+            "model_names=", "os=16.0.4.853", "build=04H.04E00853A",
+            "build_suffix=04E00853A", "kernel=3.0.82-grsec", "arch=armv7",
+            "supported=1", "lock_optional=0", "lock=0xc05b6568",
+            "grsec_block=0xc05b64e8", "grsec_lock=0xc05b6568",
+            "_stext=0xc0008000", "init_cred=0xc0509038", "tcp_wmem_data=0xc0522328",
+            "tcp_wmem_orig=0xc04f3f30",
+            "__per_cpu_offset=0xc04f2b18", "runqueues=0xc002cc20",
+            "rq_curr=0x464", "rq_idle=0x468", "task_fs=0x298",
+            "task_nsproxy=0x2a4", "task_real_cred=0x31c", "task_cred=0x29c",
+            "init_task=0xc04f4fb8", "init_fs=0xc050b1c0", "init_nsproxy=0xc0508e98",
+            "page_offset=0xc0000000", "task_size=0xbf000000", "thread_size=0x2000",
+            "apply=chroot_findtask", "left_enabled=grsec_lock",
+            "flag.chroot_findtask=0x1c", "flag.grsec_lock=0x80", ""])
 
-        def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None, want_dance=None, want_iov=None, want_shift=None):
+        def run(name, text, want_ok, want_ver=None, want_v2=None, want_stamp=None, want_dance=None, want_iov=None, want_shift=None,
+                want_v3=None, want_plist=None):
             f = os.path.join(td, name)
             open(f, "w", encoding="utf-8").write(text)
             r = subprocess.run([exe, f], capture_output=True, text=True)
@@ -491,6 +539,10 @@ int main(int argc, char **argv){
                 assert ("stamp_iov=%d" % want_iov) in r.stdout, (name, r.stdout)
             if want_shift is not None:
                 assert ("stamp_shift=%d" % want_shift) in r.stdout, (name, r.stdout)
+            if want_v3 is not None:
+                assert ("use_v3=%d" % want_v3) in r.stdout, (name, r.stdout)
+            if want_plist is not None:
+                assert ("plist=%d/%d/%d" % want_plist) in r.stdout, (name, r.stdout)
 
         run("legacy.env", leg, True, 1, 0, 1, 0)
         run("v2.env", v2, True, 2, 1, 0, 0)
@@ -529,6 +581,19 @@ int main(int argc, char **argv){
         meta_leg = "format=1\nid=h536x-15.0.4.5537\nkernel=4.9.118\nbuild=G1G.04E05537A\n"
         run("legacy_meta_helper.env", meta_leg + "dance_mode=helper\n", False)
         run("legacy_meta_inline.env", meta_leg + "dance_mode=inline\n", True, 1, 0, 1, 0)
+        # GhostLock v3 (plist 3.0)
+        run("v3.env", v3, True, want_ver=3, want_v2=0, want_v3=1, want_plist=(7, 8, 32))
+        run("4200x_real.env", v3_real, True, want_ver=3, want_v2=0, want_v3=1, want_plist=(7, 8, 32))
+        run("v3_no_plist.env", "\n".join(l for l in v3.splitlines() if not l.startswith("plist_namelen=")) + "\n", False)
+        run("v3_bad_iov.env", v3.replace("plist_iov=7", "plist_iov=9"), False)
+        run("v3_bad_addr.env", v3.replace("plist_addr_off=8", "plist_addr_off=4"), False)
+        run("v3_bad_namelen.env", v3.replace("plist_namelen=32", "plist_namelen=40"), False)
+        run("v3_ghostbuf.env", v3 + "ghost_buf=0xc04f2b18\n", False)
+        run("v3_stamp.env", v3 + "stamp_mode=classic\n", False)
+        run("v3_legacy_id.env", v3.replace("id=4200x-16.0.4.853", "id=h536x-15.0.4.5537"), False)
+        run("v3_bad_version.env", v3.replace("ghostlock_version=3", "ghostlock_version=4"), False)
+        run("v3_bad_wmemorig.env", v3.replace("tcp_wmem_orig=0xc04f3f30", "tcp_wmem_orig=0xc04f3f31"), False)
+        run("v3_no_wmemorig.env", "\n".join(l for l in v3.splitlines() if not l.startswith("tcp_wmem_orig=")) + "\n", False)
 
 
 def test_helper_read_closed_fds():
@@ -600,6 +665,138 @@ def _make_kallsyms_blob(relative_base):
     # 1024 B no fim para o scan do token_index enxergar a tabela.
     return (b"\0" * 12 + offsets + window + num_syms + b"\0" * 12
             + bytes(stream) + markers + token_table + token_index + b"\0" * 1024)
+
+
+def _make_kallsyms_blob_absolute(base_addr=0xc0008000):
+    """Blob minimo de kallsyms Linux 3.x (kallsyms_addresses absolutos)."""
+    num = 257
+    names = [b"T_stext"] + [b"T_sym%03d" % i for i in range(256)]
+    stream = bytearray()
+    name_offsets = []
+    for nm in names:
+        name_offsets.append(len(stream))
+        stream.append(len(nm))
+        stream.extend(ord(c) - 33 for c in nm.decode("latin-1"))
+    addrs = struct.pack("<%dI" % num, *(base_addr + 4 * i for i in range(num)))
+    token_table = b"".join(bytes([33 + (i % 94), 0]) for i in range(256))
+    token_index = struct.pack("<256H", *range(0, 512, 2))
+    # arr_off=0 (4-alinhado), arr_len=1028 -> 12 bytes padding para ns_off 16-alinhado
+    return (addrs + b"\0" * 12 + struct.pack("<I", num) + b"\0" * 12
+            + bytes(stream) + struct.pack("<2I", 0, name_offsets[256])
+            + token_table + token_index + b"\0" * 1024)
+
+
+def test_kallsyms_absolute_3x():
+    blob = _make_kallsyms_blob_absolute(0xc0008000)
+    got = fk.extract_kallsyms(blob)
+    assert got["layout"] == "absolute"
+    assert got["meta"]["format"] == "linux-3.0-absolute"
+    assert got["base"] == 0xc0008000
+    assert got["symbols"]["_stext"] == 0xc0008000
+    assert got["symbols"]["_sym255"] == 0xc0008000 + 4 * 256
+    # layout relativo continua funcionando sem regressao
+    rel = fk.extract_kallsyms(_make_kallsyms_blob(0xc0208000))
+    assert rel["layout"] == "relative"
+    assert rel["symbols"]["_stext"] == 0xc0308000
+
+
+def test_uimage_self_extracting_lzma_stub():
+    import lzma as _lzma
+    raw = (b"Linux version 3.0.82-grsec (oe-user@oe-host) (gcc version 4.9.3) "
+           b"#1 SMP PREEMPT Tue Apr 5 23:00:00 UTC 2011\n" + b"\0" * 2048)
+    comp = _lzma.compress(raw, format=_lzma.FORMAT_ALONE)
+    stub = b"\x01\x90\x8f\xe2" * 16 + b"\x00" * 17
+    payload = stub + comp + b"TRAILER"
+    ui = make_uimage(payload, comp=0, name=b"Linux 3.0.82-grsec")
+    parsed = fk.parse_uimage(ui)
+    assert parsed["compression"] == "none"
+    assert parsed["self_extracting"] is True
+    assert parsed["self_extracting_format"] == "lzma"
+    assert int(parsed["self_extracting_offset"], 16) == len(stub)
+    assert parsed["raw_kernel"] == raw
+    # container cru auto-extraivel (sem header uImage) tambem e' reconhecido
+    blob = b"\x01\x90\x8f\xe2" * 256 + comp
+    rep = fk.analyze_blob_recursive(blob, origin="stub.bin", log=lambda *a: None)
+    assert rep["format"].startswith("self-extracting")
+    assert len(rep["kernels"]) == 1
+    assert rep["kernels"][0]["kernel_info"]["version"] == "3.0.82-grsec"
+
+
+def test_issue11_kernel_v3_if_available():
+    path = os.environ.get("MIRAGEM_ISSUE11_KERNEL",
+                          "/home/teogabriel/roku-2/.issue11-kernel/3.0.82grsec-kernel.bin")
+    if not os.path.isfile(path):
+        print("SKIP: kernel issue #11 ausente (%s)" % path)
+        return
+    try:
+        import capstone  # noqa: F401
+    except Exception:
+        print("SKIP: capstone ausente para teste 3.x")
+        return
+    raw = open(path, "rb").read()
+    assert fk.sha256(raw) == "651832e2ed19874fff0860a7717c2cc7d8f8959981fff70519216a546616015d"
+    res = fk.analyze_raw_kernel(raw, log=lambda *a: None)
+    assert res["kallsyms"]["format"] == "linux-3.0-absolute"
+    assert res["kallsyms"]["relative_base"] is None
+    assert res["base"] == 0xc0008000
+    a = res["analysis"]
+    assert a["todos"] == [], a["todos"]
+    exp = {
+        "_stext": 0xc0008000, "init_cred": 0xc0509038,
+        "tcp_wmem_data": 0xc0522328, "tcp_wmem_orig": 0xc04f3f30,
+        "__per_cpu_offset": 0xc04f2b18, "runqueues": 0xc002cc20,
+        "rq_curr": 0x464, "rq_idle": 0x468,
+        "task_fs": 0x298, "task_nsproxy": 0x2a4,
+        "task_real_cred": 0x31c, "task_cred": 0x29c,
+        "init_task": 0xc04f4fb8, "init_fs": 0xc050b1c0,
+        "init_nsproxy": 0xc0508e98,
+        "page_offset": 0xc0000000, "task_size": 0xbf000000,
+        "thread_size": 0x2000,
+        "plist_iov": 7, "plist_addr_off": 8, "plist_namelen": 32,
+    }
+    for k, v in exp.items():
+        assert a["offsets"].get(k) == v, (k, a["offsets"].get(k), hex(v))
+    sr = a["superroot"]
+    assert sr["method"] == "ghostlock-v3-plist-tcp-wmem-zero"
+    assert sr["grsec_block"] == 0xc05b64e8
+    assert sr["grsec_lock"] == 0xc05b6568
+    assert sr["flags"]["grsec_lock"] == 0x80
+    assert sr["flags"]["romount_protect"] == 0xb0
+    assert "chroot_deny_bad_rename" not in sr["apply"]
+    assert len(sr["apply"]) == 11
+    assert sr["left_enabled"] == ["chroot_deny_fchdir", "chroot_deny_pivot", "tpe",
+                                  "tpe_restrict_all", "grsec_lock"]
+    entry = fk.make_target_entry(
+        {"base": res["base"], "kernel_info": {"version": "3.0.82-grsec"}, "analysis": a},
+        {"target_id": "4200x-16.0.4.853", "model": "Roku 3 4200X (Austin) [DERIVADO/NAO VALIDADO]",
+         "model_ids": "4200X", "os_version": "16.0.4.853", "build": "04H.04E00853A",
+         "build_suffix": "04E00853A"})
+    assert entry["ghostlock_version"] == 3
+    assert entry["plist_iov"] == 7 and entry["plist_addr_off"] == 8 and entry["plist_namelen"] == 32
+    assert len(entry["offsets"]) == 18
+    assert all(v != "TODO" for v in entry["offsets"].values())
+    assert entry["superroot"]["grsec_block"] == "0xc05b64e8"
+    assert entry["superroot"]["grsec_lock"] == "0xc05b6568"
+    assert entry["superroot"]["method"] == "ghostlock-v3-plist-tcp-wmem-zero"
+    assert "ghost_buf" not in entry["offsets"] and "panic_on_oops" not in entry["offsets"]
+    assert "_todos" not in entry
+    cmp_ = fk.compare_with_known(res, _load_known())
+    c4200 = next(x for x in cmp_ if x["known_target"] == "4200x-16.0.4.853")
+    assert c4200["exact_match"], c4200
+    # v3 proibido no legacy e campos v3 obrigatorios
+    try:
+        fk.make_target_entry({"base": 0x80008000, "kernel_info": {"version": "4.9.118"}, "analysis": a},
+                             {"target_id": "h536x-15.0.4.5537", "build": "G1G.04E05537A", "ghostlock_version": 3})
+        raise AssertionError("v3 no legacy aceito")
+    except ValueError:
+        pass
+    try:
+        fk.make_target_entry({"base": res["base"], "kernel_info": {"version": "3.0.82-grsec"},
+                              "analysis": {"offsets": a["offsets"], "superroot": a["superroot"]}},
+                             {"ghostlock_version": 3, "plist_addr_off": 4})
+        raise AssertionError("plist invalido aceito")
+    except ValueError:
+        pass
 
 
 def test_high_base_kallsyms_range():
@@ -742,6 +939,9 @@ def main():
     test_ghostlock_split_contract()
     test_target_config_c_rules()
     test_high_base_kallsyms_range()
+    test_kallsyms_absolute_3x()
+    test_uimage_self_extracting_lzma_stub()
+    test_issue11_kernel_v3_if_available()
     test_helper_read_closed_fds()
     test_aoc_8300x_integration()
     print("OK: testes leves de fallback_kernel.py passaram")

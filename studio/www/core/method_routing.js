@@ -65,3 +65,24 @@ export function evaluateMethodRouting(meta, {
     noteKey: is161Plus ? 'methodRoute161' : (family === 'pre-16.1' ? 'methodRoutePre161' : 'methodRouteUnknown'),
   };
 }
+
+/**
+ * Decide whether the legacy app test-ZIP path (ParseJSON UAF) may be used.
+ * On Roku OS 16.1+ the ParseJSON UAF is patched, so Studio must block the
+ * test-ZIP/ParseJSON path and direct the user to Portal dev DCL instead.
+ */
+export function parsejsonTestZipRoute(meta, target = null) {
+  const family = rokuVersionFamily(meta);
+  const uaf = String(target?.parsejson_uaf ?? '').trim();
+  const rootMethod = String(target?.root_method ?? '').trim();
+  const kernel = String(target?.kernel ?? '');
+  const patched = family === '16.1+' || uaf === 'patched' ||
+    rootMethod === 'dev-portal-dcl-ghostlock' || /^3\./.test(kernel);
+  if (patched) {
+    return {
+      allowed: false, method: 'portal', reason: family === '16.1+' ? 'os_16_1_patched' : 'parsejson_patched',
+      messageKey: 'autoportPayloadBlocked161',
+    };
+  }
+  return { allowed: true, method: 'parsejson', reason: '', messageKey: '' };
+}

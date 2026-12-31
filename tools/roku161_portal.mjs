@@ -24,6 +24,7 @@ import { md5 } from '../studio/www/core/bytes.js';
 import {
   evaluatePortalRouting, runRoku161PortalRoot, runRoku161ManagerHandoff, cleanupRoku161Temp,
   runPortalDclProbe, validatePortalRootTarget, runRoku161Persistence,
+  portalHelperName, matchPortalUnvalidatedCandidate,
 } from '../studio/www/core/portal_dcl.js';
 import {
   downloadOfficialFirmware, analyzeFirmwareBytes, derivePortalTargetFromAnalysis,
@@ -53,6 +54,7 @@ function parseArgs(argv) {
     else if (a === '--timeout-ms') out.timeoutMs = Number(argv[++i]) || 90000;
     else if (a === '--app-zip') out.appZip = argv[++i] || '';
     else if (a === '--helper') out.helper = argv[++i] || '';
+    else if (a === '--helper-v3') out.helperV3 = argv[++i] || '';
     else if (a === '--handoff-script') out.handoffScript = argv[++i] || '';
     else if (a === '--kernels') out.kernels = argv[++i] || '';
     else if (a === '--derive') out.derive = true;
@@ -81,7 +83,7 @@ function sanitize(msg) {
   return String(msg || '').replace(/password[^,;\s]*/gi, 'password=[redacted]');
 }
 
-async function obtainDerivedTarget(args, meta, kernelsDoc, helperPath) {
+async function obtainDerivedTarget(args, meta, kernelsDoc, helperPaths) {
   let analysis;
   if (args.firmwareFile) {
     const bytes = new Uint8Array(fs.readFileSync(args.firmwareFile));
@@ -99,12 +101,15 @@ async function obtainDerivedTarget(args, meta, kernelsDoc, helperPath) {
       onLog: (m, lv) => log(sanitize(m), lv || 'dim'),
     });
   }
-  const helperBytes = new Uint8Array(fs.readFileSync(helperPath));
-  const helperMd5 = md5(helperBytes);
+  const v2Bytes = new Uint8Array(fs.readFileSync(helperPaths[2]));
+  const v3Bytes = new Uint8Array(fs.readFileSync(helperPaths[3]));
+  const helperMd5ByVersion = { 2: md5(v2Bytes), 3: md5(v3Bytes) };
   const derived = derivePortalTargetFromAnalysis(analysis, {
-    device: meta, helperMd5, knownDoc: kernelsDoc, targetId: args.targetId || null,
+    device: meta, helperMd5: helperMd5ByVersion[2], helperMd5ByVersion,
+    knownDoc: kernelsDoc, targetId: args.targetId || null,
     firmwareBuild: analysis.build || '', firmwareSha256: analysis.sha256 || '',
   });
+  const helperBytes = Number(derived.target.ghostlock_version) === 3 ? v3Bytes : v2Bytes;
   const sum = summarizeFirmwareAnalysis(analysis);
   log(`firmware OK: build=${sum.build || meta.buildNumber || '?'} size=${sum.size} sha256=${sum.sha256.slice(0, 16)}... format=${sum.format} viaDoh=${sum.viaDoh}`, 'ok');
   const main = analysis.main;
@@ -112,7 +117,7 @@ async function obtainDerivedTarget(args, meta, kernelsDoc, helperPath) {
   const offs = derived.target.offsets || {};
   log(`alvo derivado ${derived.target.id}: build=${derived.target.build} os=${derived.target.os} kernel=${derived.target.kernel}`, 'info');
   log(`offsets derivados: ${Object.entries(offs).map(([k, v]) => `${k}=${v}`).join(' ')}`, 'dim');
-  log(`portal: init_uts_ns=${derived.target.root_chain.init_uts_ns} task_comm_offset=${derived.target.root_chain.task_comm_offset} helper_md5=${derived.target.root_chain.helper_md5}`, 'info');
+  log(`portal: init_uts_ns=${derived.target.root_chain.init_uts_ns} task_comm_offset=${derived.target.root_chain.task_comm_offset} helper=${derived.target.root_chain.helper} helper_md5=${derived.target.root_chain.helper_md5}`, 'info');
   if (derived.compare) {
     for (const c of derived.compare) {
       if (c.exact_match || (c.known_target || '').includes('16.1.4')) {
@@ -146,14 +151,19 @@ async function main() {
     console.log('       --no-persist   : pula a instalacao automatica do root persistente (hook NVRAM S20nvram_sharedobject)');
     console.log('       --persist-disable | --persist-purge : desativa/remove o bundle persistente via shell root');
     console.log('       --probe : generic dev-portal DCL uid33 probe/collection on any dev-mode Roku (never runs GhostLock/root)');
-    console.log('       root    : validated target 3930br-16.1.4.1227 stays trusted; other builds fail closed unless derived+opt-in');
+    console.log('       --helper-v3 PATH : helper GhostLock v3 (default studio/www/resources/roku161_root_orch3_v3.arm)');
+  console.log('       root    : validated target 3930br-16.1.4.1227 stays trusted; hidden 4200x-16.1.4.1227 (v3) and derived targets require explicit opt-in');
     console.log('       no flash/MTD/update. DCL injection is a legacy dev-portal path (old Telstra TV 2 / still in 16.1.4).');
     process.exit(args.help ? 0 : 2);
   }
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(args.host)) { console.error('host IPv4 invalido'); process.exit(2); }
   const password = args.password || process.env.ROKU_PORTAL_PASSWORD || process.env.MIRAGEM_PORTAL_PASSWORD || '';
   const kernelsPath = args.kernels || path.join(ROOT, 'kernels.json');
-  const helperPath = args.helper || path.join(ROOT, 'studio', 'www', 'resources', 'roku161_root_orch3.arm');
+  const helperPaths = {
+    2: args.helper || path.join(ROOT, 'studio', 'www', 'resources', 'roku161_root_orch3.arm'),
+    3: args.helperV3 || path.join(ROOT, 'studio', 'www', 'resources', 'roku161_root_orch3_v3.arm'),
+  };
+  const helperPath = helperPaths[2];
   const srpatchPath = path.join(ROOT, 'apps', 'miragem-roku', 'bin', 'srpatch');
   const handoffPath = args.handoffScript || path.join(ROOT, 'studio', 'www', 'resources', 'roku161_handoff.sh');
   const appZipPath = args.appZip || path.join(ROOT, 'apps', 'miragem-roku', 'dist', 'miragem-roku.zip');
@@ -178,7 +188,7 @@ async function main() {
   let derivedRes = null;
   if (args.derive) {
     try {
-      derivedRes = await obtainDerivedTarget(args, meta, kernelsDoc, helperPath);
+      derivedRes = await obtainDerivedTarget(args, meta, kernelsDoc, helperPaths);
     } catch (e) {
       console.error(`derivacao falhou: ${sanitize(e.message || e)}`);
       process.exit(1);
@@ -202,27 +212,46 @@ async function main() {
 
   let target = gate.target;
   let useDerived = false;
+  let unvalidatedStatic = false;
   if (!gate.ok || args.useDerived) {
-    if (!derivedRes) {
-      console.error(`TV nao casa o alvo validado aceito (${gate.reason}); use --derive para derivar do firmware oficial ou --probe para sonda uid33.`);
-      process.exit(1);
+    if (derivedRes) {
+      const readiness = validatePortalRootTarget(derivedRes.derived.target);
+      if (!readiness.ok) {
+        console.error(`root fail-closed: alvo derivado incompleto (${[...readiness.missing, ...readiness.errors].join(', ')}). Nada foi enviado a TV.`);
+        process.exit(1);
+      }
+      if (!(args.allowUnvalidatedRoot && args.confirmUnvalidated)) {
+        log(`alvo derivado ${derivedRes.derived.target.id} NAO validado; root nao enviado. Use --allow-unvalidated-root --confirm-unvalidated para opt-in explicito.`, 'warn');
+        process.exitCode = 0;
+        return;
+      }
+      target = derivedRes.derived.target;
+      useDerived = true;
+    } else {
+      const cand = routing.candidate || matchPortalUnvalidatedCandidate(meta, kernelsDoc);
+      if (!cand.ok || !cand.target) {
+        console.error(`TV nao casa o alvo validado aceito (${gate.reason}); use --derive para derivar do firmware oficial ou --probe para sonda uid33.`);
+        process.exit(1);
+      }
+      if (!(args.allowUnvalidatedRoot && args.confirmUnvalidated)) {
+        log(`alvo ${cand.target.id} (${cand.target.kernel}) e NAO validado; root nao enviado. Use --allow-unvalidated-root --confirm-unvalidated para opt-in explicito.`, 'warn');
+        process.exitCode = 1;
+        return;
+      }
+      const readiness = validatePortalRootTarget(cand.target);
+      if (!readiness.ok) {
+        console.error(`root fail-closed: alvo nao validado incompleto (${[...readiness.missing, ...readiness.errors].join(', ')}). Nada foi enviado a TV.`);
+        process.exit(1);
+      }
+      target = cand.target;
+      unvalidatedStatic = true;
     }
-    const readiness = validatePortalRootTarget(derivedRes.derived.target);
-    if (!readiness.ok) {
-      console.error(`root fail-closed: alvo derivado incompleto (${[...readiness.missing, ...readiness.errors].join(', ')}). Nada foi enviado a TV.`);
-      process.exit(1);
-    }
-    if (!(args.allowUnvalidatedRoot && args.confirmUnvalidated)) {
-      log(`alvo derivado ${derivedRes.derived.target.id} NAO validado; root nao enviado. Use --allow-unvalidated-root --confirm-unvalidated para opt-in explicito.`, 'warn');
-      process.exitCode = 0;
-      return;
-    }
-    target = derivedRes.derived.target;
-    useDerived = true;
-    log(`AVISO: root em alvo DERIVADO/NAO VALIDADO ${target.id} (${target.build}); confirmacao explicita recebida. Root/superroot em RAM; persistencia NVRAM reversivel se habilitada (padrao).`, 'warn');
+    log(`AVISO: root em alvo ${useDerived ? 'DERIVADO/' : ''}NAO VALIDADO ${target.id} (${target.build}, ${target.kernel}); confirmacao explicita recebida. Root/superroot em RAM; persistencia NVRAM reversivel se habilitada (padrao).`, 'warn');
   }
   if (!target) { console.error('alvo ausente'); process.exit(1); }
-  const helperBytes = derivedRes ? derivedRes.helperBytes : new Uint8Array(fs.readFileSync(helperPath));
+  const selectedHelperPath = helperPaths[Number(target.ghostlock_version) === 3 ? 3 : 2];
+  const helperBytes = derivedRes && useDerived ? derivedRes.helperBytes : new Uint8Array(fs.readFileSync(selectedHelperPath));
+  log(`helper: ${portalHelperName(target)} md5=${md5(helperBytes)}`, 'info');
   const srpatchBytes = args.superroot ? new Uint8Array(fs.readFileSync(srpatchPath)) : null;
   if (args.superroot && !srpatchBytes.length) { console.error('srpatch ausente para superroot automatico'); process.exit(1); }
   const tags = [];
@@ -232,7 +261,8 @@ async function main() {
     const rootRes = await runRoku161PortalRoot(transport, {
       host: args.host, password, device: meta, kernelsDoc, helperBytes,
       srpatchBytes, applySuperroot: args.superroot,
-      derivedTarget: useDerived ? target : null, allowUnvalidated: useDerived, confirmUnvalidated: useDerived,
+      derivedTarget: useDerived ? target : null,
+      allowUnvalidated: useDerived || unvalidatedStatic, confirmUnvalidated: useDerived || unvalidatedStatic,
       rootTimeoutMs: args.timeoutMs,
       onLog: (m, lv) => log(sanitize(m), lv || 'info'),
       onStage: (st) => log(`estagio: ${st}`, 'dim'),

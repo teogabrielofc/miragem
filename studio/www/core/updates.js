@@ -150,7 +150,7 @@ export function evaluateSupport({ summary = {}, deviceInfo = null, kernelsDoc = 
   }
   const supported = kernelMatches.length > 0;
   const uafKnown = uafMatches.length > 0;
-  const portalTarget = kernelMatches.find((x) => x.root_method === 'dev-portal-dcl-ghostlock' || x.parsejson_uaf === 'patched') || null;
+  const portalTarget = kernelMatches.find((x) => (x.root_method === 'dev-portal-dcl-ghostlock' || x.parsejson_uaf === 'patched') && Array.isArray(x.verified) && x.verified.includes('root')) || null;
   const portalOnly = !!(portalTarget && kernelMatches.length === 1);
   let routeOs = deviceOsVersion({ softwareVersion: osVersion, osVersion });
   if (!routeOs && portalOnly && portalTarget?.os) routeOs = String(portalTarget.os).split('.').slice(0, 3).join('.');

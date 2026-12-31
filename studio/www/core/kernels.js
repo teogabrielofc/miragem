@@ -10,6 +10,11 @@ export const OFFSET_KEYS = [
   'mnt_namespace_root', 'page_offset', 'task_size', 'thread_size',
 ];
 export const V2_OFFSET_KEYS = ['ghost_buf', 'init_task', 'init_fs', 'init_nsproxy', 'panic_on_oops'];
+export const V3_OFFSET_KEYS = [
+  '_stext', 'init_cred', 'tcp_wmem_data', 'tcp_wmem_orig', '__per_cpu_offset', 'runqueues',
+  'rq_curr', 'rq_idle', 'task_fs', 'task_nsproxy', 'task_real_cred', 'task_cred',
+  'init_task', 'init_fs', 'init_nsproxy', 'page_offset', 'task_size', 'thread_size',
+];
 export const ALL_OFFSET_KEYS = [...OFFSET_KEYS, ...V2_OFFSET_KEYS];
 
 // Modelo/hardware explicito: OS/build iguais NAO bastam. H000X e generico
@@ -152,16 +157,19 @@ export function isLegacyH536xIdentity(target) {
 }
 export function targetGhostlockVersion(target) {
   const v = Number(target?.ghostlock_version);
-  return v === 1 || v === 2 ? v : 0;
+  return v === 1 || v === 2 || v === 3 ? v : 0;
 }
 export function offsetKeysForTarget(target) {
-  return targetGhostlockVersion(target) === 1 ? OFFSET_KEYS : ALL_OFFSET_KEYS;
+  const ver = targetGhostlockVersion(target);
+  if (ver === 1) return OFFSET_KEYS;
+  if (ver === 3) return V3_OFFSET_KEYS;
+  return ALL_OFFSET_KEYS;
 }
 export function ghostlockMetadataErrors(target) {
   const errors = [];
   const ver = targetGhostlockVersion(target);
   const legacy = isLegacyH536xIdentity(target);
-  if (!ver) errors.push('ghostlock_version ausente/invalido (use 1 legacy 15.0.4 ou 2)');
+  if (!ver) errors.push('ghostlock_version ausente/invalido (use 1 legacy 15.0.4, 2 ou 3)');
   if (!targetModelIds(target).length) errors.push('model_ids ausente/vazio (modelo obrigatorio para evitar match so por OS/build)');
   if (/^h536x/i.test(String(target?.id || '')) && !h536xModelMetadataOk(target)) {
     errors.push('alvo H536X exige model_numbers=H536X + model_names=PTV24G5YR2CP e model_ids H536X/PTV (H000X sozinho nao valida)');
@@ -178,6 +186,18 @@ export function ghostlockMetadataErrors(target) {
   if (target && target.stamp_iov === true) {
     if (stampMode !== 'classic') errors.push('stamp_iov exige stamp_mode=classic');
     if (legacy || ver === 1) errors.push('stamp_iov exige GhostLock v2 fora do legacy 15.0.4.5537');
+  }
+  if (ver === 3) {
+    if (target?.stamp_mode !== undefined && target?.stamp_mode !== null && String(target.stamp_mode) !== '') errors.push('GhostLock v3 nao aceita stamp_mode');
+    if (target?.dance_mode !== undefined && target?.dance_mode !== null && String(target.dance_mode) !== '') errors.push('GhostLock v3 nao aceita dance_mode');
+    if (target?.stamp_iov !== undefined && target?.stamp_iov !== null) errors.push('GhostLock v3 nao aceita stamp_iov');
+    if (target?.stamp_shift !== undefined && target?.stamp_shift !== null) errors.push('GhostLock v3 nao aceita stamp_shift');
+    const pi = Number(target?.plist_iov), pa = Number(target?.plist_addr_off), pn = Number(target?.plist_namelen);
+    if (!Number.isInteger(pi) || pi < 0 || pi > 8) errors.push('plist_iov ausente/invalido (use 0..8)');
+    if (!Number.isInteger(pa) || pa < 8 || pa > 16) errors.push('plist_addr_off ausente/invalido (use 8..16)');
+    if (!Number.isInteger(pn) || pn < 0 || pn > 128) errors.push('plist_namelen ausente/invalido');
+    if (Number.isInteger(pi) && Number.isInteger(pa) && Number.isInteger(pn) &&
+        (pn < (0x10 - pa) + 4 || pa + pn > 0x28 || 0x0c - pa < 0)) errors.push('layout plist v3 invalido (namelen nao cobre node_list ou toca task/lock)');
   }
   if (target && target.stamp_shift !== undefined && target.stamp_shift !== null) {
     const stampShift = target.stamp_shift;
@@ -213,6 +233,17 @@ export function ghostlockMetadataErrors(target) {
     for (const k of V2_OFFSET_KEYS) {
       const v = target?.offsets?.[k];
       if (v === undefined || v === null || v === '' || String(v) === 'TODO') errors.push(`campo v2 ausente: ${k}`);
+    }
+  } else if (ver === 3) {
+    for (const k of V3_OFFSET_KEYS) {
+      const v = target?.offsets?.[k];
+      if (v === undefined || v === null || v === '' || String(v) === 'TODO') errors.push(`campo v3 ausente: ${k}`);
+    }
+    for (const k of V2_OFFSET_KEYS) {
+      if (k === 'ghost_buf' || k === 'panic_on_oops') {
+        const v = target?.offsets?.[k];
+        if (v !== undefined && v !== null && v !== '' && String(v) !== 'TODO') errors.push(`campo v2 proibido no GhostLock v3: ${k}`);
+      }
     }
   }
   return errors;

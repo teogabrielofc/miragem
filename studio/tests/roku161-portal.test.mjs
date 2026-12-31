@@ -10,14 +10,15 @@ import { parseDigestChallenge, getWwwAuthenticate } from '../www/core/digest.js'
 import { validateDerivedTarget, targetEnvFromTarget } from '../www/core/payload.js';
 import { setLocale, hasKey, t } from '../www/core/i18n.js';
 import {
-  DCL_MAX_SUFFIX, ROKU161_ROOT_METHOD, ROKU161_TARGET_ID,
+  DCL_MAX_SUFFIX, ROKU161_ROOT_METHOD, ROKU161_TARGET_ID, ROKU161_V3_TARGET_ID, ROKU161_HELPER_V3,
   buildDclCommandSuffix, buildPlaceholderDclZip, buildDclZip, parseDclPortalMessages,
-  matchRoku161Device, roku161RootArgs, verifyRoku161Helper, validatePortalRootTarget,
+  matchRoku161Device, matchPortalUnvalidatedCandidate, roku161RootArgs, roku161RootArgsV3, verifyRoku161Helper, validatePortalRootTarget,
   buildRoku161HandoffZip, runRoku161PortalRoot, runRoku161ManagerHandoff, runRoku161Persistence, extractZipEntry, cleanupRoku161Temp,
   evaluatePortalRouting, runPortalDclProbe, PORTAL_PROBE_COMMANDS,
-  PortalDclSession, uploadDclArchive, runDclCommand, rootShellExec,
+  PortalDclSession, uploadDclArchive, runDclCommand, rootShellExec, portalHelperName,
 } from '../www/core/portal_dcl.js';
 import { evaluateSupport } from '../www/core/updates.js';
+import { parsejsonTestZipRoute } from '../www/core/method_routing.js';
 import {
   normalizeBuildNumber, firmwareUrlForBuild, resolveHostDoh, downloadOfficialFirmware,
   analyzeFirmwareBytes, derivePortalTargetFromAnalysis, portalTargetReadiness,
@@ -64,8 +65,15 @@ function parseMultipart(body, contentType) {
   return { fields, files };
 }
 
-async function createMockRoku161() {
+async function createMockRoku161(opts = {}) {
+  const variant = opts.variant || 'v2';
   const state = {
+    variant,
+    mockBuild: opts.build || (variant === 'v3' ? '04H.14E01227A' : 'AEH.14E01227A'),
+    mockKernel: opts.kernel || (variant === 'v3' ? '3.0.82-grsec' : '4.9.185-grsec'),
+    mockVersionLine: opts.versionLine || (variant === 'v3'
+      ? 'Linux version 3.0.82-grsec (oe-user@oe-host) (gcc version 4.9.3 (GCC) ) #1 SMP PREEMPT Tue Apr 5 23:00:00 UTC 2011 armv7l'
+      : 'Linux version 4.9.185-grsec (builder@host) #1 SMP PREEMPT Wed Dec 23 21:29:10 UTC 2026 armv7l'),
     nonce: 'nonce-161', authFailures: 0, installs: [], commands: [], files: new Map(), virtual: new Map(),
     rootReady: false, rootArgs: '', handoffRan: false, cleanupRan: false, rootPort: 0,
     out: '', managerProbeCalls: 0,
@@ -84,7 +92,7 @@ async function createMockRoku161() {
       const stepM = /srpatch step ([a-z0-9_]+) --no-prim/.exec(buf);
       const chunkM = /printf '%s' '([A-Za-z0-9+/=]+)' \| busybox base64 -d >> \/tmp\/rp-bundle\.zip/.exec(buf);
       if (buf.includes('id 2>&1')) reply = 'uid=0(root) gid=0(root) groups=0(root)\n';
-      else if (buf.includes('uname -r')) reply = 'Linux version 4.9.185-grsec (builder@host) #1 SMP PREEMPT Wed Dec 23 21:29:10 UTC 2026 armv7l\n';
+      else if (buf.includes('uname -r')) reply = `${state.mockBuild}_@20261223_21:29\n${state.mockVersionLine}\n`;
       else if (chunkM) { state.rpB64 += chunkM[1]; reply = 'ok\n'; }
       else if (buf.includes('md5sum /tmp/rp-bundle.zip')) reply = `${md5(Buffer.from(state.rpB64, 'base64'))}  /tmp/rp-bundle.zip\n`;
       else if (buf.includes('SRPATCH_STAGED')) reply = 'SRPATCH_STAGED\n';
@@ -197,7 +205,9 @@ async function createMockRoku161() {
         } else state.out = 'cp: No such file or directory';
       } else if (cmd.startsWith('busybox sh /incoming/w/r')) {
         state.rootReady = true;
-        state.out = 'ORCH2 start pid=1 uid=33\nTARGET pid=2 comm=gagent\nORCH real_cred write rc=0 read=c0771cd8\nROOT_ENTER uid=0 euid=0 sh=1 busybox=1 tmp=1\nROOTSHELL_READY port=' + state.rootPort + '\n';
+        state.out = state.variant === 'v3'
+          ? 'ORCH3 start pid=1 uid=33 plist_iov=7 addr_off=8 namelen=32 kernel=3.0.82-grsec build=04H.14E01227A\nORCH3 TARGET pid=2 comm=gagent\nORCH3 real_cred write rc=0 read=c05130f8\nROOT_ENTER uid=0 euid=0 sh=1 busybox=1 tmp=1\nROOTSHELL_READY port=' + state.rootPort + '\n'
+          : 'ORCH2 start pid=1 uid=33\nTARGET pid=2 comm=gagent\nORCH real_cred write rc=0 read=c0771cd8\nROOT_ENTER uid=0 euid=0 sh=1 busybox=1 tmp=1\nROOTSHELL_READY port=' + state.rootPort + '\n';
       } else if (cmd.includes('busybox rm -rf /incoming/w')) {
         state.out = '';
       } else if (cmd === 'busybox mkdir -p /incoming/w' || cmd === 'busybox mkdir -p /incoming/m') {
@@ -699,4 +709,301 @@ test('persistencia automatica 16.1: bundle portal161 + hook NVRAM enable/disable
     assert.equal(dis.enabled, false);
     assert.equal(mock.state.rpDisables, 1);
   } finally { await mock.close(); }
+});
+
+
+test('4200X 16.1.4 v3 target: contrato, plist/offsets, helper v3, args 19 e gate fail-closed opt-in', () => {
+  const t3 = KERNELS.targets.find((x) => x.id === ROKU161_V3_TARGET_ID);
+  assert.ok(t3, 'target 4200x-16.1.4.1227');
+  assert.equal(t3.ghostlock_version, 3);
+  assert.equal(t3.experimental, true); assert.equal(t3.hidden, true); assert.equal(t3.unofficial, true);
+  assert.equal(t3.root_method, ROKU161_ROOT_METHOD); assert.equal(t3.parsejson_uaf, 'patched');
+  assert.equal(t3.os, '16.1.4.1227'); assert.equal(t3.build, '04H.14E01227A'); assert.equal(t3.build_suffix, '14E01227A');
+  assert.equal(t3.kernel, '3.0.82-grsec'); assert.equal(t3.arch, 'armv7');
+  assert.deepEqual(t3.model_ids, ['4200X']);
+  assert.deepEqual(t3.verified, []);
+  assert.deepEqual(t3.superroot.verified, []);
+  assert.equal(t3.superroot.lock_optional, false);
+  assert.equal(t3.plist_iov, 7); assert.equal(t3.plist_addr_off, 8); assert.equal(t3.plist_namelen, 32);
+  const expectedOffsets = {
+    _stext: '0xc0008000', init_cred: '0xc05130f8', tcp_wmem_data: '0xc052cd08', tcp_wmem_orig: '0xc04fdfd8',
+    __per_cpu_offset: '0xc04fcb18', runqueues: '0xc002cc40', rq_curr: '0x464', rq_idle: '0x468',
+    task_fs: '0x298', task_nsproxy: '0x2a4', task_real_cred: '0x31c', task_cred: '0x29c',
+    init_task: '0xc04ff058', init_fs: '0xc0515ba0', init_nsproxy: '0xc0512f58',
+    page_offset: '0xc0000000', task_size: '0xbf000000', thread_size: '0x2000',
+  };
+  assert.deepEqual(t3.offsets, expectedOffsets);
+  assert.equal(t3.superroot.grsec_block, '0xc05c20c8'); assert.equal(t3.superroot.grsec_lock, '0xc05c2148');
+  assert.equal(t3.superroot.flags.grsec_lock, '0x80'); assert.equal(t3.superroot.flags.romount_protect, '0xb0');
+  assert.equal(t3.superroot.flags.chroot_deny_bad_rename, undefined);
+  assert.equal(t3.superroot.apply.length, 11);
+  assert.equal(t3.root_chain.impl, 'root_orch3_v3');
+  assert.equal(t3.root_chain.helper, ROKU161_HELPER_V3);
+  assert.equal(t3.root_chain.helper_md5, md5(read('studio/www/resources/' + ROKU161_HELPER_V3)));
+  assert.equal(t3.root_chain.init_uts_ns, '0xc04ffcac');
+  assert.equal(t3.root_chain.task_comm_offset, '0x1f0');
+  assert.equal(t3.root_chain.v_rq, '0x0');
+  assert.equal(t3.root_chain.root_port, 23230);
+  assert.equal(t3.root_chain.unvalidated, true);
+  assert.equal(validateDerivedTarget(t3).ok, true);
+  const env = targetEnvFromTarget(t3);
+  assert.match(env, /^ghostlock_version=3$/m);
+  assert.match(env, /^plist_iov=7$/m);
+  assert.match(env, /^plist_addr_off=8$/m);
+  assert.match(env, /^plist_namelen=32$/m);
+  assert.match(env, /^tcp_wmem_orig=0xc04fdfd8$/m);
+  assert.match(env, /^root_method=dev-portal-dcl-ghostlock$/m);
+  assert.match(env, /^parsejson_uaf=patched$/m);
+  assert.match(env, /^helper=roku161_root_orch3_v3\.arm$/m);
+  assert.match(env, /^init_uts_ns=0xc04ffcac$/m);
+  assert.match(env, /^task_comm_offset=0x1f0$/m);
+  assert.match(env, /^v_rq=0x0$/m);
+  assert.equal(/^stamp_mode=/m.test(env), false);
+  assert.equal(/^ghost_buf=/m.test(env), false);
+  // helper ELF v3 + fonte estatico sem callback PC
+  const helperV3 = read('studio/www/resources/' + ROKU161_HELPER_V3);
+  assert.equal(helperV3.subarray(0, 4).toString('hex'), '7f454c46');
+  assert.equal(helperV3.readUInt16LE(18), 40);
+  assert.equal(verifyRoku161Helper(t3, helperV3), t3.root_chain.helper_md5);
+  assert.throws(() => verifyRoku161Helper(t3, read('studio/www/resources/roku161_root_orch3.arm')));
+  for (const needle of ['ROOTSHELL_READY', 'ORCH3 ghost3', '3.0.82-grsec', '04H.14E01227A']) {
+    assert.ok(helperV3.includes(Buffer.from(needle)), needle);
+  }
+  assert.equal(helperV3.includes(Buffer.from('192.168.')), false);
+  const src = read('exploit/roku161/root_orch3_v3.c').toString();
+  for (const needle of ['/proc/version', '/etc/build-info', 'verify_kernel_build', 'ghost_dance_plist3', 'wmem_orig', 'v3_state', 'ROOTSHELL_READY', 'G_PLIST_IOV']) {
+    assert.ok(src.includes(needle), needle);
+  }
+  assert.equal(/HOST_IP|connect\(/.test(src), false, 'sem callback PC');
+  assert.equal(portalHelperName(t3), ROKU161_HELPER_V3);
+  assert.equal(portalHelperName(cloneTarget()), 'roku161_root_orch3.arm');
+  // args v3: 19 posicionais
+  const args = roku161RootArgs(t3);
+  assert.deepEqual(args, [
+    '7', '8', '32', '0xc0512f58', '0xc05130f8', '0xc0515ba0', '0xc04ffcac', '0x0', '0xc002cc40',
+    '0xc04fcb14', '0x464', '0xc04ff058', '0x298', '0x31c', '0x29c', '0x1f0', '23230',
+    '3.0.82-grsec', '04H.14E01227A',
+  ]);
+  assert.deepEqual(roku161RootArgsV3(t3), args);
+  // validacao fail-closed
+  assert.equal(validatePortalRootTarget(t3).ok, true);
+  assert.equal(validatePortalRootTarget(t3).validated, false);
+  assert.ok(validatePortalRootTarget(t3).warnings.includes('unvalidated_derived_target'));
+  const badHelper = JSON.parse(JSON.stringify(t3));
+  badHelper.root_chain.helper = 'roku161_root_orch3.arm';
+  assert.equal(validatePortalRootTarget(badHelper).ok, false);
+  const badPlist = JSON.parse(JSON.stringify(t3)); badPlist.plist_namelen = 8;
+  assert.equal(validateDerivedTarget(badPlist).ok, false);
+  assert.equal(validatePortalRootTarget(badPlist).ok, false);
+  const badMissing = JSON.parse(JSON.stringify(t3)); delete badMissing.root_chain.helper_md5;
+  assert.equal(validatePortalRootTarget(badMissing).ok, false);
+  // gate estrito bloqueia; opt-in aceita; routing expõe candidate
+  const dev4200 = { modelNumber: '4200X', modelName: 'Roku 3', osVersion: '16.1.4', softwareVersion: '16.1.4', softwareBuild: '1227', buildNumber: '04H.14E01227A_@20261230', kernel: '3.0.82-grsec' };
+  const strict = matchRoku161Device(dev4200, KERNELS);
+  assert.equal(strict.ok, false); assert.ok(strict.reason.includes('unvalidated_target'), strict.reason);
+  assert.equal(matchRoku161Device(dev4200, KERNELS, { acceptUnvalidated: true }).ok, true);
+  const cand = matchPortalUnvalidatedCandidate(dev4200, KERNELS);
+  assert.equal(cand.ok, true); assert.equal(cand.target.id, ROKU161_V3_TARGET_ID);
+  const routing = evaluatePortalRouting(dev4200, KERNELS);
+  assert.equal(routing.is161Plus, true); assert.equal(routing.parsejsonPatched, true);
+  assert.equal(routing.portalRootValidated, false); assert.ok(routing.candidate);
+  assert.equal(routing.candidate.id, ROKU161_V3_TARGET_ID);
+  // Support do 4200X 16.1 não valida root sozinho (fail-closed)
+  const sup = evaluateSupport({ summary: dev4200, kernelsDoc: KERNELS, targetsDoc: { targets: [] } });
+  assert.equal(sup.parsejsonPatched, true); assert.equal(sup.portalRootValidated, false);
+  assert.equal(sup.kind, 'portal-generic');
+  assert.ok(sup.targetIds.includes(ROKU161_V3_TARGET_ID));
+});
+
+test('derivacao v3 sintetica: escolhe helper/plist v3, v_rq=0x0, readiness ok e args 19', () => {
+  const t3 = KERNELS.targets.find((x) => x.id === ROKU161_V3_TARGET_ID);
+  const offsNum = Object.fromEntries(Object.entries(t3.offsets).map(([k, v]) => [k, parseInt(v, 16)]));
+  const flagsNum = Object.fromEntries(Object.entries(t3.superroot.flags).map(([k, v]) => [k, parseInt(v, 16)]));
+  const fake = {
+    format: 'synthetic', sha256: 'a'.repeat(64),
+    main: {
+      origin: 'synthetic', container: 'raw', base: '0xc0008000', raw_kernel_sha256: 'b'.repeat(64), raw_kernel_md5: 'c'.repeat(32),
+      kernel_info: { version: '3.0.82-grsec', build_line: '#1 SMP PREEMPT Tue Apr 5 23:00:00 UTC 2011' },
+      analysis: {
+        offsets: { ...offsNum, plist_iov: 7, plist_addr_off: 8, plist_namelen: 32 },
+        superroot: {
+          method: t3.superroot.method, grsec_block: parseInt(t3.superroot.grsec_block, 16), grsec_lock: parseInt(t3.superroot.grsec_lock, 16),
+          apply: t3.superroot.apply, left_enabled: t3.superroot.left_enabled, flags: flagsNum,
+        },
+        portal: { init_uts_ns: parseInt(t3.root_chain.init_uts_ns, 16), task_comm_offset: parseInt(t3.root_chain.task_comm_offset, 16), todos: [] },
+        todos: [],
+      },
+    },
+  };
+  const device = { modelNumber: '4200X', modelName: 'Roku 3', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: '04H.14E01227A', model: '4200X' };
+  const md5v2 = '1'.repeat(32), md5v3 = '2'.repeat(32);
+  const dr = derivePortalTargetFromAnalysis(fake, {
+    device, helperMd5: md5v2, helperMd5ByVersion: { 2: md5v2, 3: md5v3 }, knownDoc: null,
+    firmwareBuild: '04H.14E01227A', firmwareSha256: 'd'.repeat(64),
+  });
+  assert.equal(dr.target.ghostlock_version, 3);
+  assert.equal(dr.target.root_chain.helper, ROKU161_HELPER_V3);
+  assert.equal(dr.target.root_chain.impl, 'root_orch3_v3');
+  assert.equal(dr.target.root_chain.helper_md5, md5v3);
+  assert.equal(dr.target.root_chain.v_rq, '0x0');
+  assert.equal(dr.target.plist_iov, 7); assert.equal(dr.target.plist_namelen, 32);
+  assert.equal(dr.readiness.ok, true, JSON.stringify(dr.readiness));
+  assert.equal(dr.readiness.validated, false);
+  const args = roku161RootArgs(dr.target);
+  assert.equal(args.length, 19);
+  assert.equal(args[0], '7'); assert.equal(args[4], '0xc05130f8'); assert.equal(args[5], '0xc0515ba0'); assert.equal(args[17], '3.0.82-grsec'); assert.equal(args[18], '04H.14E01227A');
+  // alvo portal derivado sem v_rq TODO: continua fail-closed na ausência de plist
+  const bad = JSON.parse(JSON.stringify(fake)); delete bad.main.analysis.offsets.plist_namelen;
+  const drBad = derivePortalTargetFromAnalysis(bad, { device, helperMd5ByVersion: { 2: md5v2, 3: md5v3 } });
+  assert.equal(drBad.readiness.ok, false);
+});
+
+test('portal 16.1 v3 mock 4200X: opt-in fail-closed -> root_orch3_v3 -> superroot v3 -> handoff/persistencia', async () => {
+  const mock = await createMockRoku161({ variant: 'v3' });
+  const base = KERNELS.targets.find((x) => x.id === ROKU161_V3_TARGET_ID);
+  const target = JSON.parse(JSON.stringify(base));
+  target.root_chain.root_port = mock.state.rootPort;
+  const kernelsDoc = { targets: [target] };
+  const device = { modelNumber: '4200X', modelName: 'Roku 3', osVersion: '16.1.4', softwareVersion: '16.1.4', softwareBuild: '1227', buildNumber: '04H.14E01227A_@20261230', kernel: '3.0.82-grsec' };
+  const helperBytes = read('studio/www/resources/' + ROKU161_HELPER_V3);
+  const helperV2 = read('studio/www/resources/roku161_root_orch3.arm');
+  const srpatchBytes = read('apps/miragem-roku/bin/srpatch');
+  const appZip = read('studio/www/resources/miragem-roku.zip');
+  const handoffScript = read('studio/www/resources/roku161_handoff.sh');
+  const transport = nodeTransport();
+  const logs = [];
+  try {
+    // sem opt-in ou com helper v2: falha fechado antes de qualquer POST
+    const noOpt = await runRoku161PortalRoot(transport, { host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device, kernelsDoc, helperBytes, srpatchBytes });
+    assert.equal(noOpt.ok, false); assert.equal(mock.state.installs.length, 0);
+    const wrongHelper = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device, kernelsDoc, helperBytes: helperV2,
+      srpatchBytes, allowUnvalidated: true, confirmUnvalidated: true,
+    });
+    assert.equal(wrongHelper.ok, false); assert.equal(mock.state.installs.length, 0);
+    // opt-in explicito com alvo oculto 4200X 16.1 v3
+    const res = await runRoku161PortalRoot(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, device, kernelsDoc, helperBytes,
+      srpatchBytes, applySuperroot: true, allowUnvalidated: true, confirmUnvalidated: true,
+      onLog: (m, lv) => logs.push([lv, m]),
+    });
+    assert.equal(res.ok, true, res.error);
+    assert.equal(res.root, true); assert.equal(res.rootVerified, true); assert.equal(res.targetVerified, true);
+    assert.equal(res.unvalidated, true);
+    assert.equal(mock.state.rootReady, true);
+    assert.ok(mock.state.rootArgs.includes('/cgi-bin/pkgs/p ' + roku161RootArgs(target).join(' ')), mock.state.rootArgs);
+    assert.equal(roku161RootArgs(target).length, 19);
+    const first = mock.state.installs[0];
+    const z = unzipSync(new Uint8Array(mock.state.files.get(first.suffix)));
+    assert.ok(z.p && z.r && z.s && z.e);
+    assert.equal(md5(Buffer.from(z.p)), target.root_chain.helper_md5);
+    assert.match(utf8Decode(z.e), /^ghostlock_version=3$/m);
+    assert.match(utf8Decode(z.e), /^plist_namelen=32$/m);
+    // superroot v3: 11 flags via srpatch (sem chroot_deny_bad_rename), probes ok
+    assert.ok(res.superroot, 'superroot result');
+    assert.equal(res.superroot.ok, true, res.superroot.error);
+    assert.equal(res.superroot.verified, true);
+    assert.equal(res.superroot.applied.length, 11);
+    assert.equal(res.superroot.applied.includes('chroot_deny_bad_rename'), false);
+    assert.ok(res.superroot.probeResults.every((x) => x.ok), JSON.stringify(res.superroot.probeResults));
+    assert.equal(res.superroot.lock, '1');
+    const cmds = mock.state.rootCmds.join('\n');
+    assert.equal(/--dry\b|kread2|\/srpatch r\b|sroot_tool/.test(cmds), false);
+    // handoff bundle e execucao para alvo v3
+    const bundle = buildRoku161HandoffZip({ appZipBytes: appZip, target, handoffScript });
+    const bz = unzipSync(bundle);
+    assert.match(utf8Decode(bz['target.env']), /^ghostlock_version=3$/m);
+    assert.match(utf8Decode(bz['target.env']), /^plist_iov=7$/m);
+    const hr = await runRoku161ManagerHandoff(transport, {
+      host: '127.0.0.1', portalPort: mock.portalPort, password: pass, target,
+      appZipBytes: appZip, handoffScript, rootPort: mock.state.rootPort, tempTags: res.tempTags,
+      managerProbe: async () => ({ ok: true, data: { root: true, version: 'mock-v3' } }),
+      onLog: (m, lv) => logs.push([lv, m]),
+    });
+    assert.equal(hr.ok, true, hr.error);
+    assert.equal(mock.state.handoffRan, true);
+    // persistencia v3: bundle inclui helper v3 + args 19 + target.env v3
+    const pr = await runRoku161Persistence(transport, {
+      host: '127.0.0.1', rootPort: mock.state.rootPort, target, helperBytes, srpatchBytes,
+      appZipBytes: appZip, handoffScript, action: 'enable',
+    });
+    assert.equal(pr.ok, true, pr.error);
+    assert.equal(pr.enabled, true);
+    const rpz = unzipSync(new Uint8Array(Buffer.from(mock.state.rpB64, 'base64')));
+    assert.equal(md5(Buffer.from(rpz['appx/root_orch3'])), target.root_chain.helper_md5);
+    assert.equal(utf8Decode(rpz['MODE']).trim(), 'portal161');
+    assert.equal(utf8Decode(rpz['appx/root_orch3.args']).trim().split(/\s+/).length, 19);
+    assert.match(utf8Decode(rpz['appx/target.env']), /^ghostlock_version=3$/m);
+    assert.match(utf8Decode(rpz['appx/target.env']), /^tcp_wmem_orig=0xc04fdfd8$/m);
+    const dis = await runRoku161Persistence(transport, { host: '127.0.0.1', rootPort: mock.state.rootPort, action: 'disable' });
+    assert.equal(dis.ok, true, dis.error);
+    const logText = logs.map((x) => x.join(' ')).join('\n');
+    assert.equal(logText.includes(pass), false);
+  } finally { await mock.close(); }
+});
+
+test('16.1 ParseJSON patched: rota test-ZIP bloqueada e direcionada ao Studio Portal dev DCL', () => {
+  const dev161 = { modelNumber: '4200X', modelName: 'Roku 3', osVersion: '16.1.4', softwareVersion: '16.1.4', softwareBuild: '1227', buildNumber: '04H.14E01227A' };
+  const t3 = KERNELS.targets.find((x) => x.id === ROKU161_V3_TARGET_ID);
+  const r161 = parsejsonTestZipRoute(dev161, t3);
+  assert.equal(r161.allowed, false); assert.equal(r161.method, 'portal');
+  assert.equal(r161.messageKey, 'autoportPayloadBlocked161');
+  const devPre = { modelNumber: 'H536X', modelName: 'PTV24G5YR2CP', osVersion: '15.3.4', softwareBuild: '2402', buildNumber: 'DDG.34E02402A' };
+  assert.equal(parsejsonTestZipRoute(devPre, null).allowed, true);
+  const brs = read('apps/miragem-roku/components/MiragemScene.brs').toString();
+  assert.ok(brs.includes('if isPatchedParseJsonTarget(kt) then return false'));
+  const si = brs.indexOf('sub startParseJsonInstall');
+  const start = brs.slice(si, brs.indexOf('dynPrepareParseJson()', si));
+  assert.ok(start.includes('if p161 <> invalid then'), 'alvo patched desvia antes do ParseJSON');
+  assert.ok(start.includes('if isOs161Plus(info) then'), 'OS 16.1+ desvia antes do ParseJSON');
+  assert.ok(start.includes('Use o Miragem Studio -> Instalar -> Portal dev DCL'));
+  assert.ok(brs.includes('m.installer.stage = "portal"'));
+  const appSrc = read('studio/www/app.js').toString();
+  assert.ok(appSrc.includes('parsejsonTestZipRoute'));
+  assert.ok(appSrc.includes('autoportPayloadBlocked161'));
+  assert.ok(appSrc.includes('parsejsonTestZipRoute(state.device?.summary || {}, target)'));
+  for (const loc of ['pt-BR', 'en', 'es']) {
+    setLocale(loc);
+    assert.ok(hasKey('autoportPayloadBlocked161', loc));
+    assert.ok(hasKey('r161UnvalidatedTag', loc));
+  }
+  setLocale('pt-BR');
+});
+
+test('firmware oficial 04H.14E01227A (Roku 3 16.1.4): analise real AImage/uImage/lzma 3.x e paridade alvo 4200x-16.1.4', { timeout: 120000 }, async (t) => {
+  const p = process.env.MIRAGEM_FW_4200_161 || '/var/tmp/fw161/04H.14E01227A';
+  if (!fs.existsSync(p)) { t.skip('firmware 04H.14E01227A local ausente'); return; }
+  const bytes = new Uint8Array(fs.readFileSync(p));
+  assert.equal(bytes.length, 49201664);
+  const a = await analyzeFirmwareBytes(bytes, { name: '04H.14E01227A', expectedSha256: 'b8fd1bc8f9f95f7606c9637f4ab145cf457494943cd82646597fbf676879114e', log: () => {} });
+  assert.equal(a.format, 'Roku AImage (imgARMcCprod)');
+  assert.equal(a.main.kernel_info.version, '3.0.82-grsec');
+  assert.equal(a.main.raw_kernel_sha256, '7658c7bca798b51cfe62e3398ff9fa767adba311ce190fc92fe65e213ae3fba4');
+  assert.equal(a.main.kallsyms.format, 'linux-3.0-absolute');
+  assert.equal(a.main.base, '0xc0008000');
+  const t3 = KERNELS.targets.find((x) => x.id === ROKU161_V3_TARGET_ID);
+  const offs = a.main.analysis.offsets;
+  for (const [k, v] of Object.entries(t3.offsets)) assert.equal('0x' + (offs[k] >>> 0).toString(16), v, k);
+  assert.equal(offs.plist_iov, 7); assert.equal(offs.plist_addr_off, 8); assert.equal(offs.plist_namelen, 32);
+  assert.equal('0x' + (a.main.analysis.superroot.grsec_block >>> 0).toString(16), t3.superroot.grsec_block);
+  assert.equal('0x' + (a.main.analysis.superroot.grsec_lock >>> 0).toString(16), t3.superroot.grsec_lock);
+  assert.equal(a.main.analysis.portal.init_uts_ns, parseInt(t3.root_chain.init_uts_ns, 16));
+  assert.equal(a.main.analysis.portal.task_comm_offset, parseInt(t3.root_chain.task_comm_offset, 16));
+  assert.deepEqual(a.main.analysis.portal.todos, []);
+  const helperV2 = read('studio/www/resources/roku161_root_orch3.arm');
+  const helperV3 = read('studio/www/resources/' + ROKU161_HELPER_V3);
+  const device = { modelNumber: '4200X', modelName: 'Roku 3', osVersion: '16.1.4', softwareBuild: '1227', buildNumber: '04H.14E01227A_@20261230', model: '4200X' };
+  const dr = derivePortalTargetFromAnalysis(a, {
+    device, helperMd5ByVersion: { 2: md5(helperV2), 3: md5(helperV3) }, knownDoc: KERNELS,
+    firmwareBuild: '04H.14E01227A', firmwareSha256: a.sha256,
+  });
+  assert.equal(dr.target.id, ROKU161_V3_TARGET_ID);
+  assert.equal(dr.target.ghostlock_version, 3);
+  assert.equal(dr.target.root_chain.helper, ROKU161_HELPER_V3);
+  assert.equal(dr.target.root_chain.helper_md5, t3.root_chain.helper_md5);
+  assert.equal(dr.readiness.ok, true, JSON.stringify(dr.readiness));
+  const cmp = dr.compare.find((x) => x.known_target === ROKU161_V3_TARGET_ID);
+  assert.ok(cmp); assert.equal(cmp.exact_match, true, JSON.stringify(cmp));
+  assert.equal(dr.compare.find((x) => x.known_target === '4200x-16.0.4.853').exact_match, false);
+  assert.deepEqual(roku161RootArgs(dr.target), roku161RootArgs(t3));
 });

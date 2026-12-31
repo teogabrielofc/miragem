@@ -129,6 +129,8 @@ validação passo a passo.
 > (teste malformado causou reboot); use `restore` (que repõe
 > `chroot_deny_sysctl` antes do lock) ou sysctl.
 
+> **Roku 4200X / 16.0.4.853 (Linux 3.0.82-grsec, issue #11) — experimental, NÃO validado em TV:** o bloco grsec 2.2.2 derivado é `grsec_block=0xc05b64e8` / `grsec_lock=0xc05b6568` (`flag.grsec_lock=0x80`) com 25 flags (`apply` 11, `left_enabled` 5), handler `proc_dointvec` (não `proc_dointvec_secure`). O `srpatch` v3 usa GhostLock plist para apontar `tcp_wmem.data` (`0xc0522328`) ao alvo, recalcula `task->gr_chrooted` (`clone(CLONE_FS)+unshare(CLONE_FS)`) e escreve `0` por `/proc/sys/net/ipv4/tcp_wmem`, restaurando `tcp_wmem_orig=0xc04f3f30` e os 3 ints originais; depois `sroot_tool` aplica o resto por sysctl. O primitivo/zero-write só foi validado em QEMU vanilla 3.0.82; **não** foi executado no 4200X/grsec real. `target.env` v3 exige `plist_iov/plist_addr_off/plist_namelen` e `tcp_wmem_orig` e recusa campos v2/stamp.
+
 Bloco de flags do grsec: base **`0x8091e518`** (tabela `ctl_table` em
 `0x80946264`, 27 entradas de `0x24`, handler `proc_dointvec_secure`).
 Cada flag é um `int` (4 bytes); escrever **0** desliga.
@@ -395,3 +397,6 @@ para pesquisa. Nada disso persiste no boot (o root persistente V2 opcional é
 uma automação separada que reaplica o superroot a cada boot na H536X
 15.0.4.5537 e 15.3.4.2402 — Miragem v1.1.3/Studio 1.1.3, app Roku 1.2.12; ver
 [`PERSISTENCE.md`](PERSISTENCE.md)) e nada é redistribuído.
+
+
+> **Roku 4200X / 16.1.4.1227 (`04H.14E01227A`, Linux 3.0.82-grsec) — experimental, NÃO validado em TV:** bloco grsec 2.2.2 derivado do firmware oficial: `grsec_block=0xc05c20c8`, `grsec_lock=0xc05c2148`, `flag.grsec_lock=0x80`, `flag.romount_protect=0xb0`, `apply` 11 flags (sem `chroot_deny_bad_rename`), handler legado `proc_dointvec`. O `srpatch` v3 (mesmo binário musl) usa o caminho seguro de zero-write: recalcula `task->gr_chrooted` (`clone(CLONE_FS)+unshare(CLONE_FS)`), aponta `tcp_wmem.data` (`0xc052cd08`) ao alvo via GhostLock v3 (ponteiro não-zero, **nunca zero literal no plist**), escreve `0` por `/proc/sys/net/ipv4/tcp_wmem`, restaura `tcp_wmem.data` para `tcp_wmem_orig=0xc04fdfd8` e os 3 ints originais, e repara `pcpu_last_unit_cpu`/`rq->nr_uninterruptible` (estado em `/tmp/appx/wmem_orig`/`v3_state` gravado pelo `root_orch3_v3`). O `srpatch step <flag> --no-prim` + probes/rollback é aplicado pelo Studio/CLI e pelo boot persistente; `grsec_lock` permanece 1. **Não validado no 4200X/grsec real** (só QEMU vanilla 3.0.82 no issue #11).

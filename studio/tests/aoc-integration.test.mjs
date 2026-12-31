@@ -55,10 +55,11 @@ test('AOC 8300X: registro experimental/hidden separado do catalogo GhostLock', (
     assert.equal(aocGhostlockForbidden(t), true);
     assert.equal(validateAocTarget(t).ok, true);
   }
-  // GhostLock v1/v2/v3 e o catalogo normal continuam intocados (6 alvos, 5 normais).
+  // GhostLock v1/v2/v3 e o catalogo normal continuam intocados (9 alvos, 6 normais).
   assert.deepEqual(KERNELS.targets.map((t) => t.id), [
     'h536x-15.0.4.5537', 'h536x-15.3.4.2402', '3940x2-16.0.4.853',
     '3930br-16.0.4.853', '4850x-16.0.4.853', '3941x-16.0.4.853', '3930br-16.1.4.1227',
+    '4200x-16.0.4.853', '4200x-16.1.4.1227',
   ]);
   assert.equal(KERNELS.targets.some((t) => /aoc|830[89]x/i.test(String(t.id) + ' ' + String(t.build))), false);
   assert.equal(KERNELS.targets.some((t) => /3\.10\.108/.test(String(t.kernel || ''))), false);

@@ -200,7 +200,7 @@ const hex0 = (n) => '0x' + (Number(n) >>> 0).toString(16);
 
 /** Monta alvo candidato (nao validado) para o aparelho conectado a partir da analise. */
 export function derivePortalTargetFromAnalysis(analysis, {
-  device = {}, helperMd5 = TODO, knownDoc = null, targetId = null, firmwareBuild = '', firmwareSha256 = '',
+  device = {}, helperMd5 = TODO, helperMd5ByVersion = null, knownDoc = null, targetId = null, firmwareBuild = '', firmwareSha256 = '',
 } = {}) {
   if (!analysis || !analysis.main) throw new Error(t('fwErrNoKernel', { format: '?' }));
   const main = analysis.main;
@@ -221,6 +221,9 @@ export function derivePortalTargetFromAnalysis(analysis, {
   const initUts = typeof portal.init_uts_ns === 'number' ? hex0(portal.init_uts_ns) : TODO;
   const commOff = typeof portal.task_comm_offset === 'number' ? hex0(portal.task_comm_offset) : TODO;
   const portalTodos = Array.isArray(portal.todos) ? portal.todos.slice() : [];
+  const glv = Number(base.ghostlock_version);
+  const helperName = glv === 3 ? 'roku161_root_orch3_v3.arm' : 'roku161_root_orch3.arm';
+  const chosenHelperMd5 = (helperMd5ByVersion && helperMd5ByVersion[glv]) || helperMd5 || TODO;
   base.root_method = 'dev-portal-dcl-ghostlock';
   base.parsejson_uaf = 'patched';
   base.experimental = true;
@@ -231,18 +234,20 @@ export function derivePortalTargetFromAnalysis(analysis, {
   base._unverified = true;
   base.verified = [];
   base.root_chain = {
-    impl: 'root_orch3',
-    helper: 'roku161_root_orch3.arm',
-    helper_md5: helperMd5 || TODO,
+    impl: glv === 3 ? 'root_orch3_v3' : 'root_orch3',
+    helper: helperName,
+    helper_md5: chosenHelperMd5,
     device_uid: 33,
     portal_root: '/cgi-bin/pkgs',
     root_port: 23230,
     task_comm_offset: commOff,
     init_uts_ns: initUts,
-    v_rq: TODO,
+    v_rq: glv === 3 ? '0x0' : TODO,
     derived: true,
     unvalidated: true,
-    note: 'Alvo derivado estaticamente do firmware oficial; offsets NAO validados na TV. Root via Portal dev DCL exige confirmacao explicita e falha fechado se faltar campo; nao reivindicar superroot/persistencia.',
+    note: glv === 3
+      ? 'Alvo derivado estaticamente do firmware oficial (GhostLock v3/plist 3.0); offsets/helper/superroot NAO validados na TV. Root via Portal dev DCL exige confirmacao explicita e falha fechado se faltar campo; superroot v3 usa srpatch tcp_wmem/gr_chrooted.'
+      : 'Alvo derivado estaticamente do firmware oficial; offsets NAO validados na TV. Root via Portal dev DCL exige confirmacao explicita e falha fechado se faltar campo; nao reivindicar superroot/persistencia.',
   };
   base.derived_from = {
     firmware_build: build,
@@ -275,6 +280,14 @@ export function portalTargetReadiness(target) {
   if (!isHex32(rc.task_comm_offset)) missing.push('root_chain.task_comm_offset');
   if (!rc.helper_md5 || !/^[0-9a-f]{32}$/i.test(String(rc.helper_md5))) missing.push('root_chain.helper_md5');
   if (!Number.isInteger(rc.root_port) || rc.root_port < 1024 || rc.root_port > 65535) missing.push('root_chain.root_port');
+  const glv = Number(target.ghostlock_version);
+  if (glv === 3) {
+    if (rc.helper && String(rc.helper) !== 'roku161_root_orch3_v3.arm') errors.push('root_chain.helper v3 invalido');
+    if (rc.impl && String(rc.impl) !== 'root_orch3_v3') errors.push('root_chain.impl v3 invalido');
+    if (!Number.isInteger(target.plist_iov) || !Number.isInteger(target.plist_addr_off) || !Number.isInteger(target.plist_namelen)) missing.push('plist_layout');
+  } else if (glv === 2 && rc.helper && String(rc.helper) !== 'roku161_root_orch3.arm') {
+    errors.push('root_chain.helper v2 invalido');
+  }
   if (Array.isArray(target._todos) && target._todos.length) {
     for (const x of target._todos) if (x && x.field) missing.push(`todo.${x.field}`);
   }
