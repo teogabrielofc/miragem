@@ -61,6 +61,9 @@ upload() {
 slot_dir() {
     local out
     out="$(tv "awk -F'\"' -v id='$1' '\$2==id{print \$4; exit}' /tmp/ipc/plugins/repository.data 2>/dev/null")"
+    if [ -z "$out" ]; then
+        out="$(tv "pl=/tmp/pluglist; [ -x \"\$pl\" ] || pl=/tmp/miragem/bin/pluglist; [ -x \"\$pl\" ] || pl=/nvram/miragem/bin/pluglist; if [ -x \"\$pl\" ] && [ -f /tmp/ipc/plugins/all.attr ]; then \"\$pl\" --attrs-field /tmp/ipc/plugins/all.attr '$1' _install_path 2>/dev/null | head -1; fi" | tr -d '\r')"
+    fi
     printf '%s\n' "$out" | grep -o '/tmp/plugin/[A-Za-z0-9._-]*' | head -1
 }
 

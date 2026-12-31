@@ -73,6 +73,9 @@ upload() {
 slot_dir() {
     local out
     out="$(tv "awk -F'\"' -v id='$1' '\$2==id{print \$4; exit}' /tmp/ipc/plugins/repository.data 2>/dev/null")"
+    if [ -z "$out" ]; then
+        out="$(tv "pl=/tmp/pluglist; [ -x \"\$pl\" ] || pl=/tmp/miragem/bin/pluglist; [ -x \"\$pl\" ] || pl=/nvram/miragem/bin/pluglist; if [ -x \"\$pl\" ] && [ -f /tmp/ipc/plugins/all.attr ]; then \"\$pl\" --attrs-field /tmp/ipc/plugins/all.attr '$1' _install_path 2>/dev/null | head -1; fi" | tr -d '\r')"
+    fi
     printf '%s\n' "$out" | grep -o '/tmp/plugin/[A-Za-z0-9._-]*' | head -1
 }
 
@@ -110,7 +113,7 @@ do_apply() {
 
     local dir
     dir="$(slot_dir "$SLOT")"
-    [ -n "$dir" ] || die "slot '$SLOT' nao achado em /tmp/ipc/plugins/repository.data; instale/ative o slot pelo gerenciador/apps.sh primeiro."
+    [ -n "$dir" ] || die "slot '$SLOT' nao achado em repository.data/all.attr; instale/ative o slot pelo gerenciador/apps.sh primeiro."
     [ -d "$DOOM/libDfb" ] || die "apps/doom-ndk/libDfb ausente"
     [ -f "$DOOM/bin/doom_display_helper" ] || die "apps/doom-ndk/bin/doom_display_helper ausente"
     [ -f "$DOOM/bin/roku_input_helper" ] || die "apps/doom-ndk/bin/roku_input_helper ausente"

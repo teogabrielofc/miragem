@@ -44,6 +44,9 @@ jobs:
           python3 tools/test_fallback_kernel.py
           python3 tools/test_release_split.py
 
+      - name: Helpers/apps 15.3.4 (pluglist/all.attr)
+        run: python3 tools/test_apps1534.py
+
       - name: JSON do catalogo
         run: |
           node - <<'JS'

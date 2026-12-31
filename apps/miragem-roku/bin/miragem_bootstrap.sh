@@ -51,6 +51,7 @@ self_sh = os.path.join(HERE, "miragem_bootstrap.sh")
 TV_LOG = "/tmp/miragem/bootstrap.log"
 LOG_LOCAL = os.environ.get("MIRAGEM_BOOTSTRAP_LOG", "/tmp/opencode/miragem_bootstrap.log")
 TV_PLUGIN_POC = os.environ.get("MIRAGEM_PLUGIN_POC", "/home/teogabriel/roku-2/roku/analysis/plugin-poc")
+REPO_PLUGLIST = os.path.join(REPO, "tools", "pluglist.arm")
 TV_NATIVE_POC = os.environ.get("MIRAGEM_NATIVE_POC", "/home/teogabriel/roku-2/roku/analysis/native-poc")
 
 _logbuf = []
@@ -443,6 +444,8 @@ def main():
     for d, names in helpers:
         for n in names:
             lp = os.path.join(d, n)
+            if n == "pluglist" and os.path.isfile(REPO_PLUGLIST):
+                lp = REPO_PLUGLIST
             if os.path.isfile(lp):
                 sync_file(lp, "/tmp/%s" % n, "/nvram/miragem/bin/%s" % n, "755")
     # restaura helpers de /nvram/miragem/bin para /tmp (apps.sh tambem faz)

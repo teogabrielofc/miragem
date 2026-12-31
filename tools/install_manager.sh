@@ -20,6 +20,7 @@ done
 case "${MIRAGEM_BOOTSTRAP:-0}" in 1|true|yes|on) BOOTSTRAP=1;; esac
 [ "${MIRAGEM_NO_BOOTSTRAP:-0}" = "1" ] && BOOTSTRAP=0
 PLUGIN_POC="${MIRAGEM_PLUGIN_POC:-/home/teogabriel/roku-2/roku/analysis/plugin-poc}"
+HELPER_PLUGLIST="${MIRAGEM_PLUGLIST_BIN:-$HERE/pluglist.arm}"
 NATIVE_POC="${MIRAGEM_NATIVE_POC:-/home/teogabriel/roku-2/roku/analysis/native-poc}"
 MG="$HERE/miragemd.arm"
 SR="$REPO/payload/$TARGET/srpatch"
@@ -77,7 +78,9 @@ put_opt() { # $1=remote $2=local
     python3 "$HERE/tvput.py" "$1" "$2" >/dev/null || echo "aviso: falha ao enviar $2"
 }
 for _n in patchtool pluglist attrdump; do
-    put_opt "/tmp/miragem/bin/$_n" "$PLUGIN_POC/$_n"
+    _psrc="$PLUGIN_POC/$_n"
+    if [ "$_n" = "pluglist" ] && [ -f "$HELPER_PLUGLIST" ]; then _psrc="$HELPER_PLUGLIST"; fi
+    put_opt "/tmp/miragem/bin/$_n" "$_psrc"
 done
 for _n in procwrite ptraceput; do
     put_opt "/tmp/miragem/bin/$_n" "$NATIVE_POC/tools/$_n"
