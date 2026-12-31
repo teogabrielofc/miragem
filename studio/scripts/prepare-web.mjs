@@ -35,6 +35,7 @@ function copyIf(src, dst, { required = false, label = '' } = {}) {
 copyIf(path.join(REPO, 'apps/miragem-roku/dist/miragem-roku.zip'), path.join(RES, 'miragem-roku.zip'), { required: true, label: 'miragem-roku.zip' });
 copyIf(path.join(REPO, 'kernels.json'), path.join(RES, 'kernels.json'), { required: true });
 copyIf(path.join(REPO, 'brightscript_targets.json'), path.join(RES, 'brightscript_targets.json'));
+copyIf(path.join(REPO, 'aoc_targets.json'), path.join(RES, 'aoc_targets.json'));
 
 // Assets visuais
 copyIf(path.join(REPO, 'assets/logo.png'), path.join(ASSETS, 'logo.png'), { required: true });

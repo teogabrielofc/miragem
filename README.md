@@ -88,6 +88,20 @@ Inclui o **Miragem Studio**, app portátil com o **mesmo codebase** para **PC (E
 > `model_ids`/`model_numbers`/`model_names`, e `targets.json`/`kernels.json` são
 > validados no build.
 
+> **Experimental / não oficial — AOC 8300X (8308X/32S5195 e 8309X/43S5195):**
+> integração mínima e **manual** do patch v2 externo (2026-12-29), sem validação
+> independente em hardware pela equipe Miragem. É um **método novo**
+> (`exploit_method: "dev-system-spi"`, `/dev/system`/`IOCTL_SYS_SPI_LOAD` +
+> `modprobe_path`/`grsec_lock`, kernel `3.10.108-grsec-rt122`), **não GhostLock**;
+> nunca deve chamar `gx_bind_soft`. Os metadados ficam em `aoc_targets.json`
+> (`experimental/hidden`, fora de `kernels.json`, do catálogo normal, do site e
+> do Studio), o app continua caindo no fallback `u501sh` (2223) nesses builds e
+> o ZIP leva fontes/scripts/metadados/binários em `data/aoc8300x/`. Inclui a
+> janela de scan da libc de 15 MB (`&hF00004`) + diagnóstico `libcscan`. Faltam
+> logs/evidências do remetente, confirmação de `SYS_IOCTL_MAGIC == 'S'`, formato
+> de `pcedit`, `System.map`/vmlinux dos builds e integração automática de
+> superroot/persistência V2. Ver [`docs/AOC-8300X-3.10.108.md`](docs/AOC-8300X-3.10.108.md).
+
 Por padrão o fluxo é **de sessão** (root/superroot/manager/SSH se perdem no reboot). O **root persistente V2** (`tools/root_persist.sh` + `root_persist_boot.sh` + `root_persist_restore_hook.sh` + `root_persist_tv.sh`) instala um hook de boot reversível que restaura **root + superroot + manager `8090` + SSH `22` + shell `2222`** automaticamente e reaplica os apps do registro (Doom/Privacy). O **Miragem Privacy agora é um ELF nativo integrado** reaplicado automaticamente no boot via `/nvram/miragem/autostart.conf` (allowlist, executado como `/tmp/miragem/miragem-privacy apply` após root+superroot, sem `restore`/desmontar hosts). O app 1.2.12 (**Ajustes**) e o Studio 1.1.3 (**wizard passo 6 + Manager**) mostram o diagnóstico `validated` (H536X legacy 1.2.0 validado) / `experimental` (alvo derivado runtime-config com `target.env`/`target.json` sem TODO, confirmação de risco, limite 3 tentativas) / `needs_port` (mecanismo presente sem payload — derivar no autoport) / `unsupported` (mecanismo ausente) e só ativam quando `validated`/`experimental`. **Não prometemos funcionamento em qualquer Roku 15.0.4/16.0.4 sem validação**: fora dos alvos validados o alvo é derivado/experimental e o boot aborta sem GhostLock se kernel/build/offsets não casarem. O firewall/hosts do Privacy continua de sessão (LinkDB já é persistente no NVRAM real).
 
 ```sh
@@ -180,6 +194,7 @@ Site e documentação: **[landing/site](docs/SITE.md)** · **[quickstart](docs/Q
 - **Núcleo compartilhado (`studio/www/core/`):** Digest/MD5 puro, multipart, portal `/plugin_install`, ECP, descoberta, manager, `u501sh` (PING/ID/STAT/GET/HEAD/READCHUNK/EXEC/PUT/QUIT), MTD scan read-only, GitHub API (issue/PR/dry-run/redação), i18n (1268 chaves), e **`kernel_engine.js` (porte JS completo do `fallback_kernel.py`)**: kallsyms, ELF, uImage+CRC, AImage, gzip/LZMA/XZ, TAR, AES de `update.roku`, **Capstone 5 WASM** Thumb-2 + `ctl_table` → todos os offsets e **superroot/grsec/flags** com paridade exata ao Python (H536X e Semp main/rescue).
 - **Assistente (primeira vez):** 6 passos guiados — boas-vindas/idioma, tutorial de dev mode/portal + **Control by mobile apps = Enabled**, IP + senha `rokudev` (vazia/obrigatória), instalar/atualizar o app Miragem (se `/query/apps` der 403, avisa, tenta o portal Digest e permite seguir com aviso; sem bloquear o fluxo quando `device-info` funciona), checar suporte (suportada → abra o app na TV e aperte o botão de root; kernel não validado → texto positivo + coleta uid 501/autoport seguro) e concluir no **Manager**. Retorno pede só IP+senha; botão **Refazer passo a passo** no Manager.
 - **Atualizações:** compara o app `dev` da TV com o `miragem-roku.zip` 1.2.12 e **instala/atualiza pelo portal**; consulta GitHub Releases e mostra aviso/link/asset quando há Studio novo (não auto-substitui o binário).
+- **AOC 8300X experimental (patch externo v2):** `aoc_targets.json` + `exploit/aoc8300x/` + `docs/AOC-8300X-3.10.108.md`; assets empacotados em `data/aoc8300x/` do app; fluxo manual, sem GhostLock e sem catálogo automático.
 - **Visual:** tema claro Miragem (creme/rosa-lilás/azul acinzentado), wordmark oficial `miragem` em minúsculas, ícones/splash do logo oficial no Windows e Android.
 - **Segurança:** nunca grava/flasha MTD/NVRAM/U-Boot; `PUT` só em `/tmp`; não envia firmware/dumps/chaves; token GitHub fica no armazenamento seguro do aparelho e é redigido em logs/pacotes.
 - **Port automático + testadores (1.0.11):** com o alvo derivado completo (sem `TODO`), o botão **Gerar payload e tentar root** (wizard/Manager) valida os offsets/superroot, monta um `miragem-roku.zip` **em memória** com `bin/kernels.json` + `bin/target.env` runtime + `autoApplyRoot=true`, instala/atualiza via portal Digest (senha do usuário), lança o app Roku **1.2.12** e acompanha root/superroot/manager/SSH. Se falhar/timeout, salva `test-result.json`/logs e permite abrir issue de teste no GitHub (redigida, labels `teste-de-tv,kernel-port`). **Offset errado em kernel novo pode causar panic/reboot** — aviso explícito, só na própria TV, sem flash/MTD/update; nunca executa com offsets incompletos. Guia: [`docs/TESTERS.md`](docs/TESTERS.md).

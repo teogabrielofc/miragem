@@ -132,7 +132,10 @@ export async function probeDevice(transport, host, {
     superrootFindtask: sr ? sr.findtask : null,
     superrootLock: sr ? sr.lock : null,
     superrootTarget: sr?.target || '',
-    superrootSupported: sr ? !!sr.supported : null,
+    superrootSupported: sr ? (!!sr.supported && sr.ok !== false) : null,
+    superrootMatch: sr ? (sr.match !== false && sr.ok !== false) : null,
+    superrootMethod: sr ? (sr.exploit_method || sr.method || '') : '',
+    superrootOk: sr ? (sr.ok !== false) : null,
     miragemInstalled: !!miragemApp,
     miragemApp,
     u501Active: u501Open,
@@ -191,11 +194,13 @@ function buildChecks({ summary, device, portal, manager, superroot, shells, apps
       : t('chkManagerOff', { err: manager.error || t('mgrStatusOfflineWord') }),
   });
   const sr = superroot.ok ? superroot.data : null;
+  const srValid = !!(sr && sr.ok !== false && sr.supported !== false && sr.match !== false);
+  const srMethod = sr && (sr.exploit_method || sr.method) ? ' · ' + (sr.exploit_method || sr.method) : '';
   c.push({
     id: 'superroot', label: t('chkSuperrootLabel'),
-    status: !superroot.ok ? 'off' : (sr.active ? 'ok' : 'warn'),
+    status: !superroot.ok ? 'off' : (srValid && sr.active ? 'ok' : 'warn'),
     detail: superroot.ok
-      ? t(sr.active ? 'chkSuperrootOk' : 'chkSuperrootWarn', { findtask: sr.findtask, lock: sr.lock, target: sr.target || '?', supported: sr.supported, lockopt: sr.lock_optional })
+      ? (t(srValid && sr.active ? 'chkSuperrootOk' : 'chkSuperrootWarn', { findtask: sr.findtask, lock: sr.lock, target: sr.target || '?', supported: sr.supported, lockopt: sr.lock_optional }) + srMethod)
       : t('chkSuperrootOff'),
   });
   c.push({

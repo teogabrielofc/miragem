@@ -724,7 +724,7 @@ async function runPollRoot(target = 'install') {
         Object.assign(state.device.summary, { managerOnline: true, root: true, tvsh: !!res.status.tvsh, devmode: !!res.status.devmode, managerVersion: res.status.version || '', rootShellAvailable: !!res.status.tvsh || !!state.device.summary.sshOpen });
         state.device.manager = { ok: true, data: res.status };
         const sr = await getSuperroot(transport, ip, { port: 8090, timeoutMs: 3000 });
-        if (sr.ok) { state.device.superroot = { ok: true, data: sr.data }; Object.assign(state.device.summary, { superrootOnline: true, superrootActive: !!sr.data.active, superrootFindtask: sr.data.findtask, superrootLock: sr.data.lock, superrootTarget: sr.data.target || '' }); }
+        if (sr.ok) { state.device.superroot = { ok: true, data: sr.data }; Object.assign(state.device.summary, { superrootOnline: true, superrootActive: !!(sr.data.active && sr.data.ok !== false), superrootFindtask: sr.data.findtask, superrootLock: sr.data.lock, superrootTarget: sr.data.target || '', superrootMethod: sr.data.exploit_method || sr.data.method || '', superrootSupported: !!sr.data.supported && sr.data.ok !== false }); }
         if (state.device.quick) state.device.quick = false;
         if (state.device.shells?.ssh) state.device.checks = rebuildChecks(state.device);
         renderDetection(state.device);
@@ -836,12 +836,15 @@ function renderManager() {
   }
   if (sr?.ok) {
     const x = sr.data;
-    $('superroot-tag').textContent = x.active ? t('superrootTagActive') : t('superrootTagInactive');
+    const method = String(x.exploit_method || x.method || '').toLowerCase();
+    const aoc = method === 'dev-system-spi' || x.ghostlock === false;
+    const srOk = x.ok !== false && x.match !== false && !!x.supported && !!x.build_ok && !!x.kernel_ok;
+    $('superroot-tag').textContent = (x.active && srOk) ? t('superrootTagActive') : t('superrootTagInactive');
     $('superroot-status').innerHTML = [
-      kv(t('srKvActive'), String(!!x.active), x.active ? 'ok' : 'warn'), kv(t('srKvMatchSupported'), `match=${!!x.match} · supported=${!!x.supported}`, x.match ? 'ok' : 'warn'),
+      kv(t('srKvActive'), String(!!x.active), (x.active && srOk) ? 'ok' : 'warn'), kv(t('srKvMatchSupported'), `match=${!!x.match} · supported=${!!x.supported} · ${method || 'ghostlock'}`, (x.match && x.supported && x.ok !== false) ? 'ok' : 'warn'),
       kv(t('srKvFindtask'), String(x.findtask), x.findtask === 0 ? 'ok' : 'warn'), kv(t('srKvLock'), String(x.lock), x.lock === 0 ? 'ok' : 'warn'),
       kv(t('srKvTarget'), x.target || '—'), kv(t('srKvLockAddr'), x.lock_addr || '—'),
-      kv(t('srKvBuildKernel'), `build=${!!x.build_ok} · kernel=${!!x.kernel_ok}`), kv(t('srKvLockOptional'), String(!!x.lock_optional)),
+      kv(t('srKvBuildKernel'), `build=${!!x.build_ok} · kernel=${!!x.kernel_ok}${aoc ? ' · AOC dev-system-spi (superroot via sysctl, sem GhostLock)' : ''}`), kv(t('srKvLockOptional'), String(!!x.lock_optional)),
       kv(t('srKvPids'), `${x.pids ?? '—'} · ${x.binary ? t('srBinaryOk') : t('srNoBinary')} · ${x.path || '—'}`, 'wide'),
       kv(t('srKvOkMsg'), `${x.ok} ${x.msg || ''}`, 'wide'),
     ].join('');
@@ -877,7 +880,7 @@ async function refreshManager() {
   if (state.device.summary) {
     if (m.ok) Object.assign(state.device.summary, { online: true, managerOnline: true, root: !!m.data.root, tvsh: !!m.data.tvsh, devmode: !!m.data.devmode, managerVersion: m.data.version || '', rootShellAvailable: !!m.data.tvsh || !!state.device.summary.sshOpen });
     else Object.assign(state.device.summary, { managerOnline: false, superrootOnline: false, superrootActive: false });
-    if (sr.ok) Object.assign(state.device.summary, { superrootOnline: true, superrootActive: !!sr.data.active, superrootFindtask: sr.data.findtask, superrootLock: sr.data.lock, superrootTarget: sr.data.target || '' });
+    if (sr.ok) Object.assign(state.device.summary, { superrootOnline: true, superrootActive: !!(sr.data.active && sr.data.ok !== false), superrootFindtask: sr.data.findtask, superrootLock: sr.data.lock, superrootTarget: sr.data.target || '', superrootMethod: sr.data.exploit_method || sr.data.method || '', superrootSupported: !!sr.data.supported && sr.data.ok !== false });
   }
   if (state.device.shells?.ssh && state.device.checks) state.device.checks = rebuildChecks(state.device);
   renderManager();

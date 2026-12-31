@@ -108,7 +108,7 @@ if (existsSync(join(dist, 'index.html'))) {
 for (const f of ['README.md', 'CONTRIBUTING.md',
                  'docs/QUICKSTART.md', 'docs/INSTALL.md', 'docs/SITE.md',
                  'docs/PORTING.md', 'docs/KERNELS.md', 'docs/SUPERROOT.md',
-                 'docs/RMP-DLNA.md']) {
+                 'docs/AOC-8300X-3.10.108.md', 'docs/RMP-DLNA.md']) {
   if (!existsSync(join(root, f))) continue;
   const txt = readFileSync(join(root, f), 'utf8');
   for (const m of txt.matchAll(/\]\((?!https?:|mailto:|#)([^)#]+)/g)) {

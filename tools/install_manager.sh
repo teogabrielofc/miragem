@@ -77,11 +77,17 @@ put_opt() { # $1=remote $2=local
     [ -f "$2" ] || return 0
     python3 "$HERE/tvput.py" "$1" "$2" >/dev/null || echo "aviso: falha ao enviar $2"
 }
+_miss_helpers=""
 for _n in patchtool pluglist attrdump; do
     _psrc="$PLUGIN_POC/$_n"
     if [ "$_n" = "pluglist" ] && [ -f "$HELPER_PLUGLIST" ]; then _psrc="$HELPER_PLUGLIST"; fi
-    put_opt "/tmp/miragem/bin/$_n" "$_psrc"
+    if [ -f "$_psrc" ]; then
+        put_opt "/tmp/miragem/bin/$_n" "$_psrc"
+    else
+        _miss_helpers="$_miss_helpers $_n"
+    fi
 done
+[ -n "$_miss_helpers" ] && echo "aviso: helpers privados ausentes em $PLUGIN_POC:$_miss_helpers (nao vao no ZIP publico; apps.sh install/reapply exige patchtool/pluglist e o after_root apenas pula a reaplicacao sem eles)"
 for _n in procwrite ptraceput; do
     put_opt "/tmp/miragem/bin/$_n" "$NATIVE_POC/tools/$_n"
 done

@@ -140,6 +140,22 @@ test('descoberta ParseJSON (issue #3): diagnostico de alinhamento/leitura curta,
   const findlibfake = fnBody(brs, 'dynFindLibBaseByFake', 'dynPrepareParseJson');
   assert.ok(findlibfake.includes('page = startAddr - (startAddr mod 4096)'));
   assert.equal(findlibfake.includes('Int(startAddr / 4096) * 4096'), false, 'endereco libc >0x7fffffff nao pode estourar 32-bit');
+  // AOC 8300X (patch v2): diagnostico libcscan + janela de 15 MB (&hF00004).
+  assert.ok(findlibfake.includes('function dynFindLibBaseByFake(st as Object, v as Object, W as LongInteger, startAddr as LongInteger) as LongInteger'));
+  assert.ok(findlibfake.includes('okN = 0') && findlibfake.includes('badN = 0'));
+  assert.ok(findlibfake.includes('if val >= 0 then okN = okN + 1 else badN = badN + 1'));
+  assert.ok(findlibfake.includes('dynNote(st, "libcscan start=0x"'));
+  assert.ok(findlibfake.includes('pageFinal=0x'));
+  assert.ok(findlibfake.includes('ok=" + Str(okN).Trim() + " bad=" + Str(badN).Trim()'));
+  assert.ok(prep.includes('buf2 = dynChooseBufBase(strtod, &hF00004)'), 'janela libc 15 MB do patch AOC');
+  assert.equal(prep.includes('dynChooseBufBase(strtod, &h400104)'), false, 'janela antiga de 4 MB removida');
+  assert.ok(prep.includes('libcBase = dynFindLibBaseByFake(st, v2, buf2, strtod)'));
+  // fallback AOC e apenas um aviso manual (sem GhostLock/automatico)
+  const fallback = fnBody(brs, 'startFallback', 'startParseJsonInstall');
+  assert.ok(fallback.includes('AOC 8300X'));
+  assert.ok(fallback.includes('dev-system-spi'));
+  assert.ok(fallback.includes('SEM GhostLock/gx_bind_soft'));
+  assert.ok(fallback.includes('pkg:/data/aoc8300x/'));
   const findlibreader = fnBody(brs, 'dynFindLibBaseByReader', 'dynFullFakeGroom');
   assert.ok(findlibreader.includes('page = ptr - (ptr mod 4096)'));
   assert.ok(prep.includes('scanNameOut = scanNameOut + 1'));
